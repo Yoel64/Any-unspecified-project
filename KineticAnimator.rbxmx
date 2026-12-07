@@ -4055,22 +4055,26 @@ end
 
 function Gizmo:layout(size)
 	local o, rot = self.origin, self.rot
-	local u = math.max(size.X, size.Y, size.Z) * 0.55 + 0.35
+	local u = math.max(size.X, size.Y, size.Z) * 0.7 + 0.55 -- arrow size here
 	self.unit = u
 	for _, h in self.handles do
 		if h.kind == "move" then
 			local d = rot:VectorToWorldSpace(AXES[h.axis]) * h.sign
 			local shaft, tip = h.parts[1], h.parts[2]
 			both(shaft, "Height", u * 0.7)
-			both(shaft, "Radius", u * 0.022)
 			both(shaft, "CFrame", facing(o + d * u * 0.55, d))
-			both(tip, "Height", u * 0.24)
-			both(tip, "Radius", u * 0.07)
+			both(tip, "Height", u * 0.26)
 			both(tip, "CFrame", facing(o + d * u * 0.9, d))
+			shaft[1].Radius = u * 0.03
+			tip[1].Radius = u * 0.085
+			-- fatter invisible twin so it's easy to grab
+			shaft[2].Radius = u * 0.08
+			tip[2].Radius = u * 0.13
 		else
 			local cube = h.parts[1]
-			both(cube, "Size", Vector3.one * u * 0.13)
 			both(cube, "CFrame", CFrame.new(o) * rot)
+			cube[1].Size = Vector3.one * u * 0.15
+			cube[2].Size = Vector3.one * u * 0.24
 		end
 	end
 end

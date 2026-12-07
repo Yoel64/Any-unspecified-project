@@ -25,8 +25,8 @@ local VERSION = "1.0.0"
 local new = Ui.new
 
 -- paste uploaded icon ids here
-local ICON_MAIN = "rbxassetid://0"
-local ICON_TOOLS = "rbxassetid://0"
+local ICON_MAIN = "rbxassetid://102949112341668"
+local ICON_TOOLS = "rbxassetid://101082682127728"
 
 local toolbar = plugin:CreateToolbar("Kinetic")
 local animButton = toolbar:CreateButton("Kinetic Animator", "Open the timeline", ICON_MAIN)

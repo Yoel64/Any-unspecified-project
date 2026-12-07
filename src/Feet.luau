@@ -74,6 +74,39 @@ function Feet.floor(state)
 	return m ~= math.huge and m or 0
 end
 
+-- foot = plate * offset. sink pushes the foot down through its plate
+function Feet.offset(state, def)
+	local size = state.jointByName[def.foot].part1.Size
+	return CFrame.new(0, size.Y / 2 - (state.anim.sink or 0), 0)
+end
+
+function Feet.plateSize(state, def)
+	local size = state.jointByName[def.foot].part1.Size
+	return Vector3.new(size.X + 0.15, 0.04, size.Z + 0.15)
+end
+
+function Feet.plateFromFoot(state, def, footWorld)
+	return footWorld * Feet.offset(state, def):Inverse()
+end
+
+function Feet.footFromPlate(state, def, plate)
+	return plate * Feet.offset(state, def)
+end
+
+-- the plate is what can't go through the floor
+function Feet.clampPlate(state, def, plate)
+	if not state.anim.ground then
+		return plate, false
+	end
+	local size = Feet.plateSize(state, def)
+	local low = lowestY(plate, Vector3.new(size.X, 0, size.Z))
+	local floor = Feet.floor(state)
+	if low < floor - 1e-4 then
+		return CFrame.new(0, floor - low, 0) * plate, true
+	end
+	return plate, false
+end
+
 local function fromTo(a, b)
 	if a.Magnitude < 1e-5 or b.Magnitude < 1e-5 then
 		return CFrame.identity
@@ -90,23 +123,26 @@ local function rotateAbout(cf, pivot, rot)
 	return CFrame.new(pivot) * rot * CFrame.new(-pivot) * cf
 end
 
--- put a planted foot flat on the floor, keeping where it faces
+-- put a planted foot's plate flat on the floor, keeping where it faces
 function Feet.flatten(state, def, footWorld)
-	local j = state.jointByName[def.foot]
 	local floor = Feet.floor(state)
+	local plate = Feet.plateFromFoot(state, def, footWorld)
 	if def.single then
-		local lift = floor - lowestY(footWorld, j.part1.Size)
-		return CFrame.new(0, lift, 0) * footWorld
+		local size = Feet.plateSize(state, def)
+		local lift = floor - lowestY(plate, Vector3.new(size.X, 0, size.Z))
+		return Feet.footFromPlate(state, def, CFrame.new(0, lift, 0) * plate)
 	end
-	local look = footWorld.LookVector * Vector3.new(1, 0, 1)
+	local look = plate.LookVector * Vector3.new(1, 0, 1)
 	look = look.Magnitude > 1e-3 and look.Unit or Vector3.new(0, 0, -1)
-	local pos = footWorld.Position
-	local flat = CFrame.lookAt(pos, pos + look)
-	return flat + Vector3.new(0, floor + j.part1.Size.Y / 2 - pos.Y, 0)
+	local pos = Vector3.new(plate.Position.X, floor, plate.Position.Z)
+	return Feet.footFromPlate(state, def, CFrame.lookAt(pos, pos + look))
 end
 
 -- solves one leg so the foot lands on target (root space), writes into pose
 local function solveLeg(state, def, pose, target)
+	if not pose[def.foot] then
+		return
+	end
 	local J = state.jointByName
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return pose[n]
@@ -196,7 +232,6 @@ function Feet.apply(state, pose, t, skip)
 	if not Feet.active(anim) then
 		return
 	end
-	local floor = Feet.floor(state)
 	for _, def in Feet.list(state) do
 		if def.foot ~= skip then
 			local plant = Feet.plantAt(anim, def.foot, t)
@@ -208,9 +243,11 @@ function Feet.apply(state, pose, t, skip)
 					return pose[n]
 				end)
 				local fw = world[def.foot]
-				local low = fw and Feet.lowestY(fw, state.jointByName[def.foot].part1.Size)
-				if low and low < floor - 1e-3 then
-					target = CFrame.new(0, floor - low, 0) * fw
+				if fw then
+					local plate, moved = Feet.clampPlate(state, def, Feet.plateFromFoot(state, def, fw))
+					if moved then
+						target = Feet.footFromPlate(state, def, plate)
+					end
 				end
 			end
 			if target then
@@ -220,6 +257,8 @@ function Feet.apply(state, pose, t, skip)
 	end
 end
 
+Feet.solveLeg = solveLeg
+
 function Feet.footWorld(state, pose, foot)
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return pose[n]
@@ -227,49 +266,47 @@ function Feet.footWorld(state, pose, foot)
 	return world[foot]
 end
 
--- see-through plates under each foot
-function Feet.drawPlates(state, folder, pose, visible)
-	folder:ClearAllChildren()
-	if not (visible and state.rig) then
-		return
+local function plain(name, parent)
+	local p = parent:FindFirstChild(name)
+	if not p then
+		p = Instance.new("Part")
+		p.Name = name
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Parent = parent
 	end
+	return p
+end
+
+-- plates stick to the feet and can be grabbed to drag the leg
+function Feet.drawPlates(state, folder, pose)
 	local floor = Feet.floor(state)
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return pose[n]
 	end)
 	for _, def in Feet.list(state) do
 		local fw = world[def.foot]
+		local plate = plain(def.side .. "Plate", folder)
 		if fw then
-			local size = state.jointByName[def.foot].part1.Size
 			local planted = Feet.plantAt(state.anim, def.foot, state.time) ~= nil
-			local plate = Instance.new("Part")
-			plate.Name = def.side .. "Plate"
-			plate.Anchored = true
-			plate.CanCollide = false
-			plate.CanQuery = false
-			plate.CanTouch = false
-			plate.CastShadow = false
+			plate.CanQuery = true
 			plate.Material = Enum.Material.Neon
 			plate.Color = planted and Color3.fromRGB(200, 30, 45) or Color3.fromRGB(241, 233, 219)
 			plate.Transparency = 0.55
-			plate.Size = Vector3.new(size.X + 0.15, 0.04, size.Z + 0.15)
-			plate.CFrame = state.root.CFrame * fw * CFrame.new(0, -size.Y / 2 - 0.03, 0)
-			plate.Parent = folder
+			plate.Size = Feet.plateSize(state, def)
+			plate.CFrame = state.root.CFrame * Feet.plateFromFoot(state, def, fw)
+			plate:SetAttribute("Foot", def.foot)
 		end
 	end
-	-- faint floor line so you can see where the ground is
-	local ground = Instance.new("Part")
-	ground.Name = "Floor"
-	ground.Anchored = true
-	ground.CanCollide = false
+	local ground = plain("Floor", folder)
 	ground.CanQuery = false
-	ground.CastShadow = false
 	ground.Material = Enum.Material.ForceField
 	ground.Color = Color3.fromRGB(138, 22, 36)
-	ground.Transparency = 0.5
+	ground.Transparency = state.anim.ground and 0.5 or 0.9
 	ground.Size = Vector3.new(6, 0.02, 6)
 	ground.CFrame = state.root.CFrame * CFrame.new(0, floor - 0.01, 0)
-	ground.Parent = folder
 end
 
 return Feet

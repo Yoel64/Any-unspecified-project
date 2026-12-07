@@ -196,7 +196,7 @@ local function drawPlates(pose)
 	local show = state.showPlates and state.rig ~= nil and #Feet.list(state) > 0
 	plateFolder.Parent = show and workspace.CurrentCamera or nil
 	if show then
-		Feet.drawPlates(state, plateFolder, pose, true)
+		Feet.drawPlates(state, plateFolder, pose)
 	end
 end
 
@@ -353,6 +353,7 @@ local function loadRig(model)
 	state.jointByName, state.jointByPart = {}, {}
 	state.selJoint, state.selLane, state.selKey = nil, nil, nil
 	gizmo:set(nil)
+	plateFolder:ClearAllChildren()
 	if model then
 		rescan()
 		state.anim = Store.load(model) or AnimData.new()
@@ -521,6 +522,73 @@ gizmo.onChange = function()
 	end
 end
 
+-- foot plates: drag them to move the leg, they can't go through the floor
+local function legNames()
+	local names = {}
+	for _, def in Feet.list(state) do
+		for _, n in { def.upper, def.lower, def.foot } do
+			if n then
+				table.insert(names, n)
+			end
+		end
+	end
+	return names
+end
+
+local function setPlate(def, plate)
+	plate = (Feet.clampPlate(state, def, plate))
+	local pose = motorPose()
+	Feet.solveLeg(state, def, pose, Feet.footFromPlate(state, def, plate))
+	Feet.apply(state, pose, state.time, def.foot)
+	for _, n in legNames() do
+		state.jointByName[n].motor.Transform = pose[n]
+	end
+	drawPlates(pose)
+end
+
+local function commitPlate(def)
+	local fw = Feet.footWorld(state, motorPose(), def.foot)
+	local plant = Feet.plantAt(state.anim, def.foot, state.time)
+	if plant and fw then
+		commit("Move Plant", function()
+			plant.c = { fw:GetComponents() }
+		end)
+	end
+	keyJoints("Move Plate", legNames())
+end
+
+local plateStart
+local function selectPlate(def)
+	local part = plateFolder:FindFirstChild(def.side .. "Plate")
+	if not part then
+		return
+	end
+	state.selJoint, state.selLane, state.selKey = nil, nil, nil
+	gizmo:setCustom({
+		part = part,
+		begin = function()
+			if state.playing then
+				play(false)
+			end
+			plateStart = Feet.plateFromFoot(state, def, Feet.footWorld(state, motorPose(), def.foot))
+		end,
+		move = function(delta)
+			setPlate(def, CFrame.new(state.root.CFrame:VectorToObjectSpace(delta)) * plateStart)
+		end,
+		rotate = function(axis, angle)
+			local a = state.root.CFrame:VectorToObjectSpace(axis)
+			local p = plateStart.Position
+			setPlate(def, CFrame.new(p) * CFrame.fromAxisAngle(a, angle) * CFrame.new(-p) * plateStart)
+		end,
+		commit = function()
+			commitPlate(def)
+		end,
+	})
+	timeline:rebuild()
+	refreshInspector()
+	flash(def.side .. " foot plate: drag to move the leg, it stops at the floor")
+end
+
 -- picking parts in the world
 local mouse = plugin:GetMouse()
 mouse.Button1Up:Connect(function()
@@ -531,6 +599,14 @@ mouse.Button1Down:Connect(function()
 		return
 	end
 	local target = mouse.Target
+	if target and target.Parent == plateFolder and target:GetAttribute("Foot") then
+		for _, def in Feet.list(state) do
+			if def.foot == target:GetAttribute("Foot") then
+				selectPlate(def)
+			end
+		end
+		return
+	end
 	if not target or not target:IsDescendantOf(state.rig) then
 		return
 	end
@@ -945,7 +1021,7 @@ end).Parent = mirrorRow
 
 -- feet
 local feetSec = Ui.section("Feet", inspector, 4)
-infoLabel(feetSec, "plant = foot stays put, leg bends to follow", 0)
+infoLabel(feetSec, "click a plate to drag the foot. plates stop at the floor", 0)
 local feetRow = Ui.row(feetSec, 1)
 local groundBtn, platesBtn
 local function togglePlant(side)
@@ -1012,6 +1088,15 @@ local floorBox = Ui.textbox("floor", "floor height (studs from the root). blank 
 	end)
 end)
 floorBox.Parent = feetRow
+local sinkBox = Ui.textbox("sink 0", "how far the foot sinks through its plate in studs (0 = sole sits on the plate)", function(text)
+	local n = tonumber(text)
+	if n and state.rig then
+		commit("Sink", function()
+			state.anim.sink = math.clamp(n, -2, 2)
+		end)
+	end
+end)
+sinkBox.Parent = feetRow
 Ui.button("Floor Here", "ghost", "set the floor to the lowest foot right now", function()
 	if not state.rig then
 		return
@@ -1608,6 +1693,9 @@ refreshInspector = function()
 	setDirText(useKey and key.dir or state.defDir)
 	Ui.setActive(loopBtn, state.anim.loop)
 	Ui.setActive(groundBtn, state.anim.ground == true)
+	if not sinkBox:IsFocused() then
+		sinkBox.Text = "sink " .. tostring(state.anim.sink or 0)
+	end
 	if not floorBox:IsFocused() then
 		floorBox.Text = state.anim.floor and string.format("%.2f", state.anim.floor) or ""
 	end
@@ -1732,7 +1820,7 @@ local AnimData = {}
 local EPS = 1e-4
 
 function AnimData.new()
-	return { length = 2, fps = 30, loop = true, priority = "Action", tracks = {}, events = {}, props = {}, animId = "" }
+	return { length = 2, fps = 30, loop = true, priority = "Action", tracks = {}, events = {}, props = {}, animId = "", ground = true, sink = 0 }
 end
 
 function AnimData.snap(anim, t)
@@ -1890,6 +1978,7 @@ function AnimData.encode(anim)
 		animId = anim.animId,
 		ground = anim.ground,
 		floor = anim.floor,
+		sink = anim.sink,
 		tracks = {},
 		events = anim.events,
 		props = {},
@@ -1923,6 +2012,7 @@ function AnimData.decode(str)
 	anim.priority = data.priority or anim.priority
 	anim.animId = data.animId or ""
 	anim.ground = data.ground == true
+	anim.sink = type(data.sink) == "number" and data.sink or 0
 	anim.floor = type(data.floor) == "number" and data.floor or nil
 	if type(data.props) == "table" then
 		for name, p in data.props do
@@ -2436,6 +2526,39 @@ function Feet.floor(state)
 	return m ~= math.huge and m or 0
 end
 
+-- foot = plate * offset. sink pushes the foot down through its plate
+function Feet.offset(state, def)
+	local size = state.jointByName[def.foot].part1.Size
+	return CFrame.new(0, size.Y / 2 - (state.anim.sink or 0), 0)
+end
+
+function Feet.plateSize(state, def)
+	local size = state.jointByName[def.foot].part1.Size
+	return Vector3.new(size.X + 0.15, 0.04, size.Z + 0.15)
+end
+
+function Feet.plateFromFoot(state, def, footWorld)
+	return footWorld * Feet.offset(state, def):Inverse()
+end
+
+function Feet.footFromPlate(state, def, plate)
+	return plate * Feet.offset(state, def)
+end
+
+-- the plate is what can't go through the floor
+function Feet.clampPlate(state, def, plate)
+	if not state.anim.ground then
+		return plate, false
+	end
+	local size = Feet.plateSize(state, def)
+	local low = lowestY(plate, Vector3.new(size.X, 0, size.Z))
+	local floor = Feet.floor(state)
+	if low < floor - 1e-4 then
+		return CFrame.new(0, floor - low, 0) * plate, true
+	end
+	return plate, false
+end
+
 local function fromTo(a, b)
 	if a.Magnitude < 1e-5 or b.Magnitude < 1e-5 then
 		return CFrame.identity
@@ -2452,23 +2575,26 @@ local function rotateAbout(cf, pivot, rot)
 	return CFrame.new(pivot) * rot * CFrame.new(-pivot) * cf
 end
 
--- put a planted foot flat on the floor, keeping where it faces
+-- put a planted foot's plate flat on the floor, keeping where it faces
 function Feet.flatten(state, def, footWorld)
-	local j = state.jointByName[def.foot]
 	local floor = Feet.floor(state)
+	local plate = Feet.plateFromFoot(state, def, footWorld)
 	if def.single then
-		local lift = floor - lowestY(footWorld, j.part1.Size)
-		return CFrame.new(0, lift, 0) * footWorld
+		local size = Feet.plateSize(state, def)
+		local lift = floor - lowestY(plate, Vector3.new(size.X, 0, size.Z))
+		return Feet.footFromPlate(state, def, CFrame.new(0, lift, 0) * plate)
 	end
-	local look = footWorld.LookVector * Vector3.new(1, 0, 1)
+	local look = plate.LookVector * Vector3.new(1, 0, 1)
 	look = look.Magnitude > 1e-3 and look.Unit or Vector3.new(0, 0, -1)
-	local pos = footWorld.Position
-	local flat = CFrame.lookAt(pos, pos + look)
-	return flat + Vector3.new(0, floor + j.part1.Size.Y / 2 - pos.Y, 0)
+	local pos = Vector3.new(plate.Position.X, floor, plate.Position.Z)
+	return Feet.footFromPlate(state, def, CFrame.lookAt(pos, pos + look))
 end
 
 -- solves one leg so the foot lands on target (root space), writes into pose
 local function solveLeg(state, def, pose, target)
+	if not pose[def.foot] then
+		return
+	end
 	local J = state.jointByName
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return pose[n]
@@ -2558,7 +2684,6 @@ function Feet.apply(state, pose, t, skip)
 	if not Feet.active(anim) then
 		return
 	end
-	local floor = Feet.floor(state)
 	for _, def in Feet.list(state) do
 		if def.foot ~= skip then
 			local plant = Feet.plantAt(anim, def.foot, t)
@@ -2570,9 +2695,11 @@ function Feet.apply(state, pose, t, skip)
 					return pose[n]
 				end)
 				local fw = world[def.foot]
-				local low = fw and Feet.lowestY(fw, state.jointByName[def.foot].part1.Size)
-				if low and low < floor - 1e-3 then
-					target = CFrame.new(0, floor - low, 0) * fw
+				if fw then
+					local plate, moved = Feet.clampPlate(state, def, Feet.plateFromFoot(state, def, fw))
+					if moved then
+						target = Feet.footFromPlate(state, def, plate)
+					end
 				end
 			end
 			if target then
@@ -2582,6 +2709,8 @@ function Feet.apply(state, pose, t, skip)
 	end
 end
 
+Feet.solveLeg = solveLeg
+
 function Feet.footWorld(state, pose, foot)
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return pose[n]
@@ -2589,49 +2718,47 @@ function Feet.footWorld(state, pose, foot)
 	return world[foot]
 end
 
--- see-through plates under each foot
-function Feet.drawPlates(state, folder, pose, visible)
-	folder:ClearAllChildren()
-	if not (visible and state.rig) then
-		return
+local function plain(name, parent)
+	local p = parent:FindFirstChild(name)
+	if not p then
+		p = Instance.new("Part")
+		p.Name = name
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.Parent = parent
 	end
+	return p
+end
+
+-- plates stick to the feet and can be grabbed to drag the leg
+function Feet.drawPlates(state, folder, pose)
 	local floor = Feet.floor(state)
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return pose[n]
 	end)
 	for _, def in Feet.list(state) do
 		local fw = world[def.foot]
+		local plate = plain(def.side .. "Plate", folder)
 		if fw then
-			local size = state.jointByName[def.foot].part1.Size
 			local planted = Feet.plantAt(state.anim, def.foot, state.time) ~= nil
-			local plate = Instance.new("Part")
-			plate.Name = def.side .. "Plate"
-			plate.Anchored = true
-			plate.CanCollide = false
-			plate.CanQuery = false
-			plate.CanTouch = false
-			plate.CastShadow = false
+			plate.CanQuery = true
 			plate.Material = Enum.Material.Neon
 			plate.Color = planted and Color3.fromRGB(200, 30, 45) or Color3.fromRGB(241, 233, 219)
 			plate.Transparency = 0.55
-			plate.Size = Vector3.new(size.X + 0.15, 0.04, size.Z + 0.15)
-			plate.CFrame = state.root.CFrame * fw * CFrame.new(0, -size.Y / 2 - 0.03, 0)
-			plate.Parent = folder
+			plate.Size = Feet.plateSize(state, def)
+			plate.CFrame = state.root.CFrame * Feet.plateFromFoot(state, def, fw)
+			plate:SetAttribute("Foot", def.foot)
 		end
 	end
-	-- faint floor line so you can see where the ground is
-	local ground = Instance.new("Part")
-	ground.Name = "Floor"
-	ground.Anchored = true
-	ground.CanCollide = false
+	local ground = plain("Floor", folder)
 	ground.CanQuery = false
-	ground.CastShadow = false
 	ground.Material = Enum.Material.ForceField
 	ground.Color = Color3.fromRGB(138, 22, 36)
-	ground.Transparency = 0.5
+	ground.Transparency = state.anim.ground and 0.5 or 0.9
 	ground.Size = Vector3.new(6, 0.02, 6)
 	ground.CFrame = state.root.CFrame * CFrame.new(0, floor - 0.01, 0)
-	ground.Parent = folder
 end
 
 return Feet
@@ -2673,6 +2800,12 @@ function Gizmo.new()
 
 	local start, startPart, startBase
 	local function begin()
+		if self.custom then
+			startPart = self.custom.part.CFrame
+			start = true
+			self.custom.begin()
+			return
+		end
 		local j = self.joint
 		if not j then
 			return
@@ -2685,7 +2818,9 @@ function Gizmo.new()
 		end
 	end
 	local function finish()
-		if start and self.onCommit then
+		if start and self.custom then
+			self.custom.commit()
+		elseif start and self.onCommit then
 			self.onCommit()
 		end
 		start = nil
@@ -2700,13 +2835,17 @@ function Gizmo.new()
 	self.handles.MouseButton1Up:Connect(finish)
 
 	self.arcs.MouseDrag:Connect(function(axis, angle)
-		local j = self.joint
-		if not (j and start) then
-			return
-		end
 		if self.snap > 0 then
 			local s = math.rad(self.snap)
 			angle = math.round(angle / s) * s
+		end
+		if self.custom and start then
+			self.custom.rotate(startPart:VectorToWorldSpace(Vector3.FromAxis(axis)), angle)
+			return
+		end
+		local j = self.joint
+		if not (j and start) then
+			return
 		end
 		-- part axis into joint space so it spins around the joint pivot
 		local jointAxis = j.motor.C1:VectorToObjectSpace(Vector3.FromAxis(axis))
@@ -2717,13 +2856,17 @@ function Gizmo.new()
 	end)
 
 	self.handles.MouseDrag:Connect(function(face, dist)
-		local j = self.joint
-		if not (j and start) then
-			return
-		end
 		if self.snap > 0 then
 			local s = self.snap / 45
 			dist = math.round(dist / s) * s
+		end
+		if self.custom and start then
+			self.custom.move(startPart:VectorToWorldSpace(Vector3.FromNormalId(face)) * dist)
+			return
+		end
+		local j = self.joint
+		if not (j and start) then
+			return
 		end
 		local worldDir = startPart:VectorToWorldSpace(Vector3.FromNormalId(face))
 		if self.ikMove and self.ikMove(j, worldDir * dist) then
@@ -2751,8 +2894,19 @@ function Gizmo.new()
 end
 
 function Gizmo:set(joint)
+	self.custom = nil
 	self.joint = joint
-	local part = joint and joint.part1
+	self:adorn(joint and joint.part1)
+end
+
+-- drag something that isn't a joint (foot plates). handlers: part, begin, move, rotate, commit
+function Gizmo:setCustom(handlers)
+	self.joint = nil
+	self.custom = handlers
+	self:adorn(handlers.part)
+end
+
+function Gizmo:adorn(part)
 	self.box.Adornee = part
 	self.arcs.Adornee = self.mode == "Rotate" and part or nil
 	self.handles.Adornee = self.mode == "Move" and part or nil
@@ -2763,7 +2917,7 @@ end
 
 function Gizmo:setMode(mode)
 	self.mode = mode
-	self:set(self.joint)
+	self:adorn(self.custom and self.custom.part or (self.joint and self.joint.part1))
 end
 
 function Gizmo:destroy()

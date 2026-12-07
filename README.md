@@ -16,7 +16,9 @@ free roblox studio animator plugin.
 - rotate/move gizmo, snap, simple IK (drag a hand/foot), mirror flip / L>R / R>L
 - foot planting: plates under the feet, Plant L / Plant R locks a foot to the floor across time
   (no foot sliding), legs bend with 2 bone IK, toe stays put and the heel lifts when the body
-  moves too far. Ground stops feet going through the floor. baked into the export
+  moves too far. baked into the export
+- foot plates are draggable: click a plate, move/rotate it and the leg follows. plates can't go
+  through the floor (Ground), the foot rides on its plate with an adjustable Sink
 - onion skin: keys or time step, 0-3 before/after, any colour, opacity
 - camera keys + camera view preview
 - vfx: 12 built in presets, creator store import by id, retexture with your own ids

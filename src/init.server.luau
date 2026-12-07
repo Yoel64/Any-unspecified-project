@@ -196,7 +196,7 @@ local function drawPlates(pose)
 	local show = state.showPlates and state.rig ~= nil and #Feet.list(state) > 0
 	plateFolder.Parent = show and workspace.CurrentCamera or nil
 	if show then
-		Feet.drawPlates(state, plateFolder, pose, true)
+		Feet.drawPlates(state, plateFolder, pose)
 	end
 end
 
@@ -353,6 +353,7 @@ local function loadRig(model)
 	state.jointByName, state.jointByPart = {}, {}
 	state.selJoint, state.selLane, state.selKey = nil, nil, nil
 	gizmo:set(nil)
+	plateFolder:ClearAllChildren()
 	if model then
 		rescan()
 		state.anim = Store.load(model) or AnimData.new()
@@ -521,6 +522,73 @@ gizmo.onChange = function()
 	end
 end
 
+-- foot plates: drag them to move the leg, they can't go through the floor
+local function legNames()
+	local names = {}
+	for _, def in Feet.list(state) do
+		for _, n in { def.upper, def.lower, def.foot } do
+			if n then
+				table.insert(names, n)
+			end
+		end
+	end
+	return names
+end
+
+local function setPlate(def, plate)
+	plate = (Feet.clampPlate(state, def, plate))
+	local pose = motorPose()
+	Feet.solveLeg(state, def, pose, Feet.footFromPlate(state, def, plate))
+	Feet.apply(state, pose, state.time, def.foot)
+	for _, n in legNames() do
+		state.jointByName[n].motor.Transform = pose[n]
+	end
+	drawPlates(pose)
+end
+
+local function commitPlate(def)
+	local fw = Feet.footWorld(state, motorPose(), def.foot)
+	local plant = Feet.plantAt(state.anim, def.foot, state.time)
+	if plant and fw then
+		commit("Move Plant", function()
+			plant.c = { fw:GetComponents() }
+		end)
+	end
+	keyJoints("Move Plate", legNames())
+end
+
+local plateStart
+local function selectPlate(def)
+	local part = plateFolder:FindFirstChild(def.side .. "Plate")
+	if not part then
+		return
+	end
+	state.selJoint, state.selLane, state.selKey = nil, nil, nil
+	gizmo:setCustom({
+		part = part,
+		begin = function()
+			if state.playing then
+				play(false)
+			end
+			plateStart = Feet.plateFromFoot(state, def, Feet.footWorld(state, motorPose(), def.foot))
+		end,
+		move = function(delta)
+			setPlate(def, CFrame.new(state.root.CFrame:VectorToObjectSpace(delta)) * plateStart)
+		end,
+		rotate = function(axis, angle)
+			local a = state.root.CFrame:VectorToObjectSpace(axis)
+			local p = plateStart.Position
+			setPlate(def, CFrame.new(p) * CFrame.fromAxisAngle(a, angle) * CFrame.new(-p) * plateStart)
+		end,
+		commit = function()
+			commitPlate(def)
+		end,
+	})
+	timeline:rebuild()
+	refreshInspector()
+	flash(def.side .. " foot plate: drag to move the leg, it stops at the floor")
+end
+
 -- picking parts in the world
 local mouse = plugin:GetMouse()
 mouse.Button1Up:Connect(function()
@@ -531,6 +599,14 @@ mouse.Button1Down:Connect(function()
 		return
 	end
 	local target = mouse.Target
+	if target and target.Parent == plateFolder and target:GetAttribute("Foot") then
+		for _, def in Feet.list(state) do
+			if def.foot == target:GetAttribute("Foot") then
+				selectPlate(def)
+			end
+		end
+		return
+	end
 	if not target or not target:IsDescendantOf(state.rig) then
 		return
 	end
@@ -945,7 +1021,7 @@ end).Parent = mirrorRow
 
 -- feet
 local feetSec = Ui.section("Feet", inspector, 4)
-infoLabel(feetSec, "plant = foot stays put, leg bends to follow", 0)
+infoLabel(feetSec, "click a plate to drag the foot. plates stop at the floor", 0)
 local feetRow = Ui.row(feetSec, 1)
 local groundBtn, platesBtn
 local function togglePlant(side)
@@ -1012,6 +1088,15 @@ local floorBox = Ui.textbox("floor", "floor height (studs from the root). blank 
 	end)
 end)
 floorBox.Parent = feetRow
+local sinkBox = Ui.textbox("sink 0", "how far the foot sinks through its plate in studs (0 = sole sits on the plate)", function(text)
+	local n = tonumber(text)
+	if n and state.rig then
+		commit("Sink", function()
+			state.anim.sink = math.clamp(n, -2, 2)
+		end)
+	end
+end)
+sinkBox.Parent = feetRow
 Ui.button("Floor Here", "ghost", "set the floor to the lowest foot right now", function()
 	if not state.rig then
 		return
@@ -1608,6 +1693,9 @@ refreshInspector = function()
 	setDirText(useKey and key.dir or state.defDir)
 	Ui.setActive(loopBtn, state.anim.loop)
 	Ui.setActive(groundBtn, state.anim.ground == true)
+	if not sinkBox:IsFocused() then
+		sinkBox.Text = "sink " .. tostring(state.anim.sink or 0)
+	end
 	if not floorBox:IsFocused() then
 		floorBox.Text = state.anim.floor and string.format("%.2f", state.anim.floor) or ""
 	end

@@ -5,7 +5,7 @@ local AnimData = {}
 local EPS = 1e-4
 
 function AnimData.new()
-	return { length = 2, fps = 30, loop = true, priority = "Action", tracks = {}, events = {}, props = {}, animId = "" }
+	return { length = 2, fps = 30, loop = true, priority = "Action", tracks = {}, events = {}, props = {}, animId = "", ground = true, sink = 0 }
 end
 
 function AnimData.snap(anim, t)
@@ -163,6 +163,7 @@ function AnimData.encode(anim)
 		animId = anim.animId,
 		ground = anim.ground,
 		floor = anim.floor,
+		sink = anim.sink,
 		tracks = {},
 		events = anim.events,
 		props = {},
@@ -196,6 +197,7 @@ function AnimData.decode(str)
 	anim.priority = data.priority or anim.priority
 	anim.animId = data.animId or ""
 	anim.ground = data.ground == true
+	anim.sink = type(data.sink) == "number" and data.sink or 0
 	anim.floor = type(data.floor) == "number" and data.floor or nil
 	if type(data.props) == "table" then
 		for name, p in data.props do

@@ -36,6 +36,12 @@ function Gizmo.new()
 
 	local start, startPart, startBase
 	local function begin()
+		if self.custom then
+			startPart = self.custom.part.CFrame
+			start = true
+			self.custom.begin()
+			return
+		end
 		local j = self.joint
 		if not j then
 			return
@@ -48,7 +54,9 @@ function Gizmo.new()
 		end
 	end
 	local function finish()
-		if start and self.onCommit then
+		if start and self.custom then
+			self.custom.commit()
+		elseif start and self.onCommit then
 			self.onCommit()
 		end
 		start = nil
@@ -63,13 +71,17 @@ function Gizmo.new()
 	self.handles.MouseButton1Up:Connect(finish)
 
 	self.arcs.MouseDrag:Connect(function(axis, angle)
-		local j = self.joint
-		if not (j and start) then
-			return
-		end
 		if self.snap > 0 then
 			local s = math.rad(self.snap)
 			angle = math.round(angle / s) * s
+		end
+		if self.custom and start then
+			self.custom.rotate(startPart:VectorToWorldSpace(Vector3.FromAxis(axis)), angle)
+			return
+		end
+		local j = self.joint
+		if not (j and start) then
+			return
 		end
 		-- part axis into joint space so it spins around the joint pivot
 		local jointAxis = j.motor.C1:VectorToObjectSpace(Vector3.FromAxis(axis))
@@ -80,13 +92,17 @@ function Gizmo.new()
 	end)
 
 	self.handles.MouseDrag:Connect(function(face, dist)
-		local j = self.joint
-		if not (j and start) then
-			return
-		end
 		if self.snap > 0 then
 			local s = self.snap / 45
 			dist = math.round(dist / s) * s
+		end
+		if self.custom and start then
+			self.custom.move(startPart:VectorToWorldSpace(Vector3.FromNormalId(face)) * dist)
+			return
+		end
+		local j = self.joint
+		if not (j and start) then
+			return
 		end
 		local worldDir = startPart:VectorToWorldSpace(Vector3.FromNormalId(face))
 		if self.ikMove and self.ikMove(j, worldDir * dist) then
@@ -114,8 +130,19 @@ function Gizmo.new()
 end
 
 function Gizmo:set(joint)
+	self.custom = nil
 	self.joint = joint
-	local part = joint and joint.part1
+	self:adorn(joint and joint.part1)
+end
+
+-- drag something that isn't a joint (foot plates). handlers: part, begin, move, rotate, commit
+function Gizmo:setCustom(handlers)
+	self.joint = nil
+	self.custom = handlers
+	self:adorn(handlers.part)
+end
+
+function Gizmo:adorn(part)
 	self.box.Adornee = part
 	self.arcs.Adornee = self.mode == "Rotate" and part or nil
 	self.handles.Adornee = self.mode == "Move" and part or nil
@@ -126,7 +153,7 @@ end
 
 function Gizmo:setMode(mode)
 	self.mode = mode
-	self:set(self.joint)
+	self:adorn(self.custom and self.custom.part or (self.joint and self.joint.part1))
 end
 
 function Gizmo:destroy()

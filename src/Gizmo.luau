@@ -4,17 +4,12 @@ local CoreGui = game:GetService("CoreGui")
 local Gizmo = {}
 Gizmo.__index = Gizmo
 
--- crimson shades so the axes still read apart, arrows all use the old red
-local AXES = {
-	{ dir = Vector3.xAxis, color = Color3.fromRGB(205, 64, 82) },
-	{ dir = Vector3.yAxis, color = Color3.fromRGB(150, 28, 46) },
-	{ dir = Vector3.zAxis, color = Color3.fromRGB(232, 120, 128) },
-}
+local AXES = { Vector3.xAxis, Vector3.yAxis, Vector3.zAxis }
 local GHOST = 0.96 -- see-through copy on top so hidden handles stay grabbable
-local HOLD, PIXELS = 0.2, 4 -- tap vs grab
+local HOLD, PIXELS, ROT_MIN = 0.2, 4, math.rad(1.5) -- tap vs grab
 local WHITE = Color3.new(1, 1, 1)
 
--- cframe at pos with its Z axis along dir (cones, cylinders and rings all face Z)
+-- cframe at pos with its Z axis along dir (cones and cylinders face Z)
 local function facing(pos, dir)
 	local up = math.abs(dir.Y) > 0.99 and Vector3.zAxis or Vector3.yAxis
 	return CFrame.lookAt(pos, pos + dir, up)
@@ -40,7 +35,7 @@ local function axisParam(ray, origin, dir)
 	return (b * ray.Direction:Dot(w) - dir:Dot(w)) / denom
 end
 
--- arrows / rings are drawn by us so they sit on top of the rig and stay grabbable
+-- move arrows are ours (grabbable inside the rig), rotation uses roblox's arc handles
 function Gizmo.new(mouse)
 	local self = setmetatable({}, Gizmo)
 	self.mouse = mouse
@@ -63,6 +58,9 @@ function Gizmo.new(mouse)
 	self.box.SurfaceTransparency = 0.9
 	self.box.SurfaceColor3 = Theme.crimson
 	self.box.Parent = self.folder
+
+	self.arcs = Instance.new("ArcHandles")
+	self.arcs.Parent = self.folder
 
 	-- resize stays on roblox handles, props only
 	self.sizer = Instance.new("Handles")
@@ -149,15 +147,13 @@ function Gizmo.new(mouse)
 		table.insert(self.handles, h)
 		return h
 	end
-	for i, ax in AXES do
+	for i in AXES do
 		for _, sign in { 1, -1 } do
 			handle("move", i, sign, Theme.redHint, {
 				adorn("CylinderHandleAdornment", Theme.redHint),
 				adorn("ConeHandleAdornment", Theme.redHint),
 			})
 		end
-		local ring = adorn("CylinderHandleAdornment", ax.color)
-		handle("rotate", i, 1, ax.color, { ring })
 	end
 	handle("free", 0, 1, Theme.cream, { adorn("BoxHandleAdornment", Theme.cream) })
 
@@ -176,12 +172,41 @@ function Gizmo.new(mouse)
 			self:refresh()
 		end
 	end)
-	self.sizer.MouseEnter:Connect(function()
-		self.hovering = true
+	-- quick tap on a ring falls through, hold or drag turns it
+	self.arcs.MouseButton1Down:Connect(function()
+		if not self.dragging then
+			self.pending = { arc = true, at = os.clock() }
+		end
 	end)
-	self.sizer.MouseLeave:Connect(function()
-		self.hovering = false
+	self.arcs.MouseButton1Up:Connect(function()
+		self:release()
 	end)
+	self.arcs.MouseDrag:Connect(function(axis, angle)
+		local p = self.pending
+		if p and p.arc and not self.dragging then
+			if math.abs(angle) < ROT_MIN and os.clock() - p.at < HOLD then
+				return
+			end
+			self.pending = nil
+			self:begin(false)
+		end
+		if not self.dragging then
+			return
+		end
+		if self.snap > 0 then
+			local s = math.rad(self.snap)
+			angle = math.round(angle / s) * s
+		end
+		self:rotateBy(self.startAdorn:VectorToWorldSpace(Vector3.FromAxis(axis)), angle)
+	end)
+	for _, h in { self.sizer, self.arcs } do
+		h.MouseEnter:Connect(function()
+			self.hovering = true
+		end)
+		h.MouseLeave:Connect(function()
+			self.hovering = self.hover ~= nil
+		end)
+	end
 
 	if mouse then
 		mouse.Move:Connect(function()
@@ -228,7 +253,7 @@ function Gizmo:paint()
 		local color = lit and h.color:Lerp(WHITE, 0.45) or h.color
 		for _, pair in h.parts do
 			pair[1].Color3 = color
-			pair[1].Transparency = faded and 0.85 or (h.kind == "rotate" and 0.1 or 0)
+			pair[1].Transparency = faded and 0.85 or 0
 			pair[2].Color3 = color
 			pair[2].Transparency = faded and 1 or (lit and 0.8 or GHOST)
 		end
@@ -247,7 +272,7 @@ function Gizmo:layout(size)
 	self.unit = u
 	for _, h in self.handles do
 		if h.kind == "move" then
-			local d = rot:VectorToWorldSpace(AXES[h.axis].dir) * h.sign
+			local d = rot:VectorToWorldSpace(AXES[h.axis]) * h.sign
 			local shaft, tip = h.parts[1], h.parts[2]
 			both(shaft, "Height", u * 0.7)
 			both(shaft, "Radius", u * 0.022)
@@ -255,12 +280,6 @@ function Gizmo:layout(size)
 			both(tip, "Height", u * 0.24)
 			both(tip, "Radius", u * 0.07)
 			both(tip, "CFrame", facing(o + d * u * 0.9, d))
-		elseif h.kind == "rotate" then
-			local ring = h.parts[1]
-			both(ring, "Radius", u)
-			both(ring, "InnerRadius", u * 0.965)
-			both(ring, "Height", u * 0.015)
-			both(ring, "CFrame", facing(o, rot:VectorToWorldSpace(AXES[h.axis].dir)))
 		else
 			local cube = h.parts[1]
 			both(cube, "Size", Vector3.one * u * 0.13)
@@ -276,6 +295,7 @@ function Gizmo:refresh()
 		self.helper.Parent = nil
 		self.box.Adornee = nil
 		self.sizer.Adornee = nil
+		self.arcs.Adornee = nil
 		self.origin = nil
 		self:showHandles(nil)
 		return
@@ -289,19 +309,12 @@ function Gizmo:refresh()
 	-- outline hugs the real part so it turns with it
 	self.box.Adornee = self.custom and self.custom.part or self.joint.part1
 	self.sizer.Adornee = self.mode == "Resize" and self.joint and self.helper or nil
+	self.arcs.Adornee = self.mode == "Rotate" and self.helper or nil
 
-	-- rotation spins around the joint, so the rings sit there
-	local origin = cf.Position
-	if self.mode == "Rotate" and self.joint then
-		local base = self.frames(self.joint)
-		origin = (base * self.joint.pose).Position
-	end
-	self.origin = origin
+	self.origin = cf.Position
 	self.rot = cf.Rotation
 	self:layout(size)
-	if self.mode == "Rotate" then
-		self:showHandles("rotate")
-	elseif self.mode == "Move" then
+	if self.mode == "Move" then
 		self:showHandles("move")
 	else
 		self:showHandles(nil)
@@ -342,20 +355,11 @@ function Gizmo:press(h)
 	local o = self.origin
 	local p = { h = h, kind = h.kind, x = m.X, y = m.Y, at = os.clock(), o = o }
 	if h.kind == "move" then
-		p.dir = self.rot:VectorToWorldSpace(AXES[h.axis].dir) * h.sign
+		p.dir = self.rot:VectorToWorldSpace(AXES[h.axis]) * h.sign
 		p.t0 = axisParam(ray, o, p.dir) or 0
-	elseif h.kind == "free" then
+	else
 		p.n = workspace.CurrentCamera.CFrame.LookVector
 		p.s0 = planeHit(ray, o, p.n)
-	else
-		p.n = self.rot:VectorToWorldSpace(AXES[h.axis].dir)
-		p.total = 0
-		-- ring seen edge-on, fall back to sideways mouse movement
-		if math.abs(ray.Direction:Dot(p.n)) > 0.12 then
-			local hit = planeHit(ray, o, p.n)
-			p.last = hit and hit - o
-		end
-		p.x0 = m.X
 	end
 	self.pending = p
 end
@@ -363,7 +367,8 @@ end
 function Gizmo:track()
 	local m = self.mouse
 	local p = self.pending
-	if p then
+	-- ring presses are driven by the arc handles themselves
+	if p and not p.arc then
 		local far = math.abs(m.X - p.x) + math.abs(m.Y - p.y) >= PIXELS
 		if not far and os.clock() - p.at < HOLD then
 			return
@@ -397,28 +402,6 @@ function Gizmo:track()
 		if hit then
 			self:moveBy(hit - d.s0)
 		end
-	else
-		local angle
-		if d.last then
-			local hit = planeHit(ray, d.o, d.n)
-			if not hit then
-				return
-			end
-			local v = hit - d.o
-			if v.Magnitude < 1e-3 then
-				return
-			end
-			d.total += math.atan2(d.n:Dot(d.last:Cross(v)), d.last:Dot(v))
-			d.last = v
-			angle = d.total
-		else
-			angle = (m.X - d.x0) * 0.012
-		end
-		if self.snap > 0 then
-			local s = math.rad(self.snap)
-			angle = math.round(angle / s) * s
-		end
-		self:rotateBy(d.n, angle)
 	end
 end
 

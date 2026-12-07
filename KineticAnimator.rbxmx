@@ -1,0 +1,1929 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Item class="Script" referent="RBX10"><Properties><string name="Name">KineticAnimator</string><ProtectedString name="Source"><![CDATA[local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local Selection = game:GetService("Selection")
+local RunService = game:GetService("RunService")
+local ServerStorage = game:GetService("ServerStorage")
+
+local Theme = require(script.Theme)
+local Ui = require(script.Ui)
+local Easing = require(script.Easing)
+local AnimData = require(script.AnimData)
+local Store = require(script.Store)
+local Rig = require(script.Rig)
+local Exporter = require(script.Exporter)
+local Gizmo = require(script.Gizmo)
+local Timeline = require(script.Timeline)
+
+local new = Ui.new
+
+local toolbar = plugin:CreateToolbar("Kinetic")
+local openButton = toolbar:CreateButton("Kinetic Animator", "Open Kinetic Animator", "")
+openButton.ClickableWhenViewportHidden = true
+
+local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Bottom, false, false, 980, 340, 720, 260)
+local okAsync, asyncWidget = pcall(function()
+	return plugin:CreateDockWidgetPluginGuiAsync("KineticAnimator", info)
+end)
+local widget = okAsync and asyncWidget or plugin:CreateDockWidgetPluginGui("KineticAnimator", info)
+widget.Title = "Kinetic Animator"
+widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+local state = {
+	rig = nil,
+	root = nil,
+	joints = {},
+	jointByName = {},
+	jointByPart = {},
+	anim = AnimData.new(),
+	time = 0,
+	playing = false,
+	speed = 1,
+	selJoint = nil,
+	selKey = nil,
+	defStyle = "Cubic",
+	defDir = "InOut",
+	clipboard = nil,
+}
+
+local gizmo = Gizmo.new()
+local timeline
+local refreshInspector, updateTransport
+
+-- layout
+local root = new("Frame", {
+	BackgroundColor3 = Theme.bg,
+	BorderSizePixel = 0,
+	Size = UDim2.fromScale(1, 1),
+	Parent = widget,
+})
+Ui.overlay = new("Frame", {
+	BackgroundTransparency = 1,
+	Size = UDim2.fromScale(1, 1),
+	ZIndex = 40,
+	Parent = root,
+})
+
+local topBar = new("Frame", {
+	BackgroundColor3 = Theme.panel,
+	BackgroundTransparency = Theme.glass,
+	BorderSizePixel = 0,
+	Size = UDim2.new(1, 0, 0, 40),
+	Parent = root,
+}, { Ui.padding(10, 0), Ui.list(Enum.FillDirection.Horizontal, 6) })
+new("Frame", {
+	BackgroundColor3 = Theme.crimson,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 0, 0, 40),
+	Size = UDim2.new(1, 0, 0, 1),
+	Parent = root,
+})
+
+local hintBar = new("TextLabel", {
+	BackgroundColor3 = Theme.panel,
+	BackgroundTransparency = Theme.glass,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 0, 1, -22),
+	Size = UDim2.new(1, 0, 0, 22),
+	Text = "",
+	TextColor3 = Theme.creamDim,
+	TextSize = 11,
+	FontFace = Theme.font,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Parent = root,
+}, { Ui.padding(10, 0) })
+
+local body = new("Frame", {
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(0, 41),
+	Size = UDim2.new(1, 0, 1, -63),
+	Parent = root,
+}, { Ui.padding(8, 8) })
+
+local timelineHolder = new("Frame", {
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, -248, 1, 0),
+	Parent = body,
+})
+local inspector = new("ScrollingFrame", {
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Position = UDim2.new(1, -240, 0, 0),
+	Size = UDim2.new(0, 240, 1, 0),
+	CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = Theme.crimson,
+	Parent = body,
+}, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
+
+local idleHint = "spawn a rig or select one in the world, then hit Use Selected"
+local function setHint(text)
+	hintBar.Text = text or idleHint
+end
+Ui.onHint = setHint
+setHint(nil)
+
+local function flash(text)
+	setHint(text)
+	task.delay(3, function()
+		if hintBar.Text == text then
+			setHint(nil)
+		end
+	end)
+end
+
+-- core
+local function applyPose()
+	for _, j in state.joints do
+		j.motor.Transform = AnimData.sample(state.anim.tracks[j.name], state.time) or CFrame.identity
+	end
+end
+
+local function refreshAll()
+	timeline:rebuild()
+	refreshInspector()
+	updateTransport()
+	applyPose()
+end
+
+local function commit(label, fn)
+	if not state.rig then
+		return
+	end
+	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: " .. label)
+	if fn then
+		fn()
+	end
+	Store.save(state.rig, state.anim)
+	if rec then
+		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
+	end
+	refreshAll()
+end
+
+local function resetRig()
+	for _, j in state.joints do
+		if j.motor.Parent then
+			j.motor.Transform = CFrame.identity
+		end
+	end
+end
+
+local function setTime(t)
+	state.time = t
+	applyPose()
+	timeline:setPlayhead(t, state.anim.length)
+	updateTransport()
+end
+
+local function selectJoint(name)
+	state.selJoint = name
+	state.selKey = nil
+	gizmo:set(name and state.jointByName[name] or nil)
+	timeline:rebuild()
+	refreshInspector()
+end
+
+local function loadRig(model)
+	resetRig()
+	state.rig = model
+	state.joints, state.root = {}, nil
+	state.jointByName, state.jointByPart = {}, {}
+	state.selJoint, state.selKey = nil, nil
+	gizmo:set(nil)
+	if model then
+		state.joints, state.root = Rig.getJoints(model)
+		for _, j in state.joints do
+			state.jointByName[j.name] = j
+			state.jointByPart[j.part1] = j
+		end
+		state.anim = Store.load(model) or AnimData.new()
+		plugin:Activate(true)
+		flash("loaded " .. model.Name .. "  |  click a body part to pose it")
+	else
+		state.anim = AnimData.new()
+	end
+	state.time = 0
+	refreshAll()
+end
+
+local function autoKey()
+	local j = state.jointByName[state.selJoint]
+	if not j then
+		return
+	end
+	commit("Pose", function()
+		state.selKey = AnimData.setKey(state.anim, j.name, state.time, j.motor.Transform, state.defStyle, state.defDir)
+	end)
+end
+
+gizmo.onCommit = autoKey
+
+-- playback
+local playConn
+local function stopLoop()
+	if playConn then
+		playConn:Disconnect()
+		playConn = nil
+	end
+end
+local function play(on)
+	state.playing = on
+	stopLoop()
+	if on and state.rig then
+		if state.time >= state.anim.length then
+			state.time = 0
+		end
+		playConn = RunService.PreRender:Connect(function(dt)
+			local t = state.time + dt * state.speed
+			local len = state.anim.length
+			if t >= len then
+				if state.anim.loop then
+					t %= len
+				else
+					t = len
+					state.playing = false
+					stopLoop()
+				end
+			end
+			setTime(t)
+		end)
+	end
+	updateTransport()
+end
+
+gizmo.onChange = function()
+	if state.playing then
+		play(false)
+	end
+end
+
+-- world clicking picks parts
+local mouse = plugin:GetMouse()
+mouse.Button1Up:Connect(function()
+	gizmo:release()
+end)
+mouse.Button1Down:Connect(function()
+	if not state.rig or gizmo.hovering then
+		return
+	end
+	local target = mouse.Target
+	if not target or not target:IsDescendantOf(state.rig) then
+		return
+	end
+	if target.Parent and target.Parent:IsA("Accessory") then
+		local weld = target:FindFirstChildWhichIsA("JointInstance")
+		if weld then
+			target = weld.Part0 == target and weld.Part1 or weld.Part0
+		end
+	end
+	local j = target and state.jointByPart[target]
+	if j then
+		selectJoint(j.name)
+	end
+end)
+
+widget.WindowFocused:Connect(function()
+	if state.rig then
+		plugin:Activate(true)
+	end
+end)
+
+-- top bar
+local order = 0
+local function add(gui)
+	order += 1
+	gui.LayoutOrder = order
+	gui.Parent = topBar
+	return gui
+end
+local function spacer(w)
+	return add(new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(w, 1) }))
+end
+
+local logo = add(new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 40), AutomaticSize = Enum.AutomaticSize.X }, {
+	Ui.list(Enum.FillDirection.Horizontal, 4),
+}))
+local l1 = Ui.label("KINETIC", 15, Theme.cream, true)
+l1.Parent = logo
+local l2 = Ui.label("ANIMATOR", 15, Theme.crimson, true)
+l2.LayoutOrder = 1
+l2.Parent = logo
+spacer(10)
+
+add((Ui.dropdown(Rig.spawnKinds, "Spawn Rig", "spawn a fresh rig in front of the camera", function(kind)
+	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: Spawn " .. kind)
+	local ok, model = pcall(Rig.spawn, kind)
+	if rec then
+		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
+	end
+	if ok and model then
+		Selection:Set({ model })
+		loadRig(model)
+	else
+		warn("[kinetic] spawn failed: " .. tostring(model))
+		flash("spawn failed, check output")
+	end
+end, 110)))
+
+add(Ui.button("Use Selected", "ghost", "animate the rig you have selected in the explorer or world", function()
+	local sel = Selection:Get()[1]
+	local model = sel and Rig.find(sel)
+	if model then
+		loadRig(model)
+	else
+		flash("that's not a rig. for normal parts use Make Animatable")
+	end
+end))
+
+add(Ui.button("Make Animatable", "ghost", "turns selected parts or a model into something you can animate (plays in game with no extra scripts)", function()
+	local items = {}
+	for _, s in Selection:Get() do
+		if s:IsA("BasePart") or s:IsA("Model") then
+			table.insert(items, s)
+		end
+	end
+	if #items == 0 then
+		flash("select some parts or a model first")
+		return
+	end
+	local existing = #items == 1 and Rig.find(items[1])
+	if existing then
+		loadRig(existing)
+		return
+	end
+	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: Make Animatable")
+	local model = Rig.makeAnimatable(items)
+	if rec then
+		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
+	end
+	if model then
+		Selection:Set({ model })
+		loadRig(model)
+	end
+end))
+
+local rigLabel = add(Ui.label("no rig", 12, Theme.creamDim))
+spacer(14)
+
+local startBtn = add(Ui.button("|<", "ghost", "jump to start", function()
+	play(false)
+	setTime(0)
+end, 30))
+local playBtn = add(Ui.button("Play", "primary", "play / pause the animation", function()
+	play(not state.playing)
+end, 62))
+add(Ui.button("Stop", "ghost", "stop and go back to the start", function()
+	play(false)
+	setTime(0)
+end, 50))
+local timeLabel = add(Ui.label("0.00s", 12, Theme.cream, true))
+timeLabel.AutomaticSize = Enum.AutomaticSize.None
+timeLabel.Size = UDim2.fromOffset(52, 40)
+timeLabel.TextXAlignment = Enum.TextXAlignment.Center
+
+local lengthBox = add(new("TextBox", {
+	BackgroundColor3 = Theme.panel2,
+	BackgroundTransparency = Theme.glass,
+	Size = UDim2.fromOffset(52, 24),
+	Text = "2",
+	PlaceholderText = "length",
+	TextColor3 = Theme.cream,
+	TextSize = 12,
+	FontFace = Theme.font,
+	ClearTextOnFocus = false,
+}, { Ui.corner(4), Ui.stroke(Theme.line) }))
+Ui.hint(lengthBox, "animation length in seconds")
+lengthBox.FocusLost:Connect(function()
+	local n = tonumber(lengthBox.Text)
+	if n and n > 0 and state.rig then
+		commit("Length", function()
+			state.anim.length = math.max(n, AnimData.lastKeyTime(state.anim), 1 / state.anim.fps)
+			state.time = math.min(state.time, state.anim.length)
+		end)
+	end
+	lengthBox.Text = string.format("%g", state.anim.length)
+end)
+
+add((Ui.dropdown({ "0.25x", "0.5x", "1x", "2x" }, "1x", "preview speed (doesn't change the export)", function(v)
+	state.speed = tonumber(v:sub(1, -2))
+end, 56)))
+
+spacer(10)
+add(Ui.button("Export", "accent", "makes a KeyframeSequence in ServerStorage and opens the upload window", function()
+	if not state.rig then
+		flash("load a rig first")
+		return
+	end
+	play(false)
+	local isR7 = state.rig:GetAttribute("KineticRig") == "R7"
+	local kfs = isR7 and Exporter.buildR6(state.anim, state.joints, state.root.Name)
+		or Exporter.build(state.anim, state.joints, state.root.Name)
+	kfs.Name = state.rig.Name .. "_Anim"
+	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: Export")
+	local folder = ServerStorage:FindFirstChild("KineticExports")
+	if not folder then
+		folder = Instance.new("Folder")
+		folder.Name = "KineticExports"
+		folder.Parent = ServerStorage
+	end
+	kfs.Parent = folder
+	if rec then
+		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
+	end
+	Selection:Set({ kfs })
+	plugin:SaveSelectedToRoblox()
+	flash(isR7 and "exported (baked to r6 so it works on normal r6 characters)" or "exported to ServerStorage.KineticExports")
+end))
+
+updateTransport = function()
+	playBtn.Text = state.playing and "Pause" or "Play"
+	timeLabel.Text = string.format("%.2fs", state.time)
+	rigLabel.Text = state.rig and (state.rig.Name .. "  [" .. tostring(state.rig:GetAttribute("KineticRig") or "Rig") .. "]") or "no rig"
+	if not lengthBox:IsFocused() then
+		lengthBox.Text = string.format("%g", state.anim.length)
+	end
+end
+
+-- inspector
+local jointSec = Ui.section("Joint", inspector, 1)
+local jointName = Ui.label("nothing selected", 13, Theme.cream, true)
+jointName.Size = UDim2.new(1, 0, 0, 16)
+jointName.AutomaticSize = Enum.AutomaticSize.None
+jointName.Parent = jointSec
+local keyRow = Ui.row(jointSec, 1)
+
+local function needJoint()
+	local j = state.jointByName[state.selJoint]
+	if not j then
+		flash("pick a joint first (click a body part or a row)")
+	end
+	return j
+end
+
+Ui.button("Key Joint", "primary", "save the selected joint's pose at the playhead", function()
+	local j = needJoint()
+	if j then
+		autoKey()
+	end
+end).Parent = keyRow
+Ui.button("Key All", "ghost", "save every joint's pose at the playhead", function()
+	if not state.rig then
+		return
+	end
+	commit("Key All", function()
+		for _, j in state.joints do
+			AnimData.setKey(state.anim, j.name, state.time, j.motor.Transform, state.defStyle, state.defDir)
+		end
+	end)
+end).Parent = keyRow
+Ui.button("Delete Key", "ghost", "delete the selected key (or right click a key)", function()
+	if state.selKey and state.selJoint then
+		local joint, key = state.selJoint, state.selKey
+		commit("Delete Key", function()
+			AnimData.removeKey(state.anim, joint, key)
+			state.selKey = nil
+		end)
+	else
+		flash("select a key first")
+	end
+end).Parent = keyRow
+Ui.button("Reset Joint", "ghost", "put the selected joint back to its rest pose and key it", function()
+	local j = needJoint()
+	if j then
+		j.motor.Transform = CFrame.identity
+		autoKey()
+	end
+end).Parent = keyRow
+
+local easeSec = Ui.section("Easing", inspector, 2)
+local easeInfo = Ui.label("default for new keys", 11, Theme.creamDim)
+easeInfo.Size = UDim2.new(1, 0, 0, 14)
+easeInfo.AutomaticSize = Enum.AutomaticSize.None
+easeInfo.Parent = easeSec
+local easeRow = Ui.row(easeSec, 1)
+
+local function setEase(field, v)
+	if state.selKey then
+		local key = state.selKey
+		commit("Easing", function()
+			key[field] = v
+		end)
+	end
+	if field == "style" then
+		state.defStyle = v
+	else
+		state.defDir = v
+	end
+end
+local styleDrop, setStyleText = Ui.dropdown(Easing.styles, state.defStyle, "how the motion speeds up / slows down into the next key", function(v)
+	setEase("style", v)
+end)
+styleDrop.Parent = easeRow
+local dirDrop, setDirText = Ui.dropdown(Easing.directions, state.defDir, "which end of the motion the easing applies to", function(v)
+	setEase("dir", v)
+end)
+dirDrop.Parent = easeRow
+
+local poseSec = Ui.section("Pose", inspector, 3)
+local poseRow = Ui.row(poseSec, 1)
+Ui.button("Copy Pose", "ghost", "copy the whole rig's pose at the playhead", function()
+	if not state.rig then
+		return
+	end
+	state.clipboard = {}
+	for _, j in state.joints do
+		state.clipboard[j.name] = j.motor.Transform
+	end
+	flash("pose copied")
+end).Parent = poseRow
+Ui.button("Paste Pose", "ghost", "paste the copied pose as keys at the playhead", function()
+	if not (state.rig and state.clipboard) then
+		flash("copy a pose first")
+		return
+	end
+	commit("Paste Pose", function()
+		for name, cf in state.clipboard do
+			if state.jointByName[name] then
+				AnimData.setKey(state.anim, name, state.time, cf, state.defStyle, state.defDir)
+			end
+		end
+	end)
+end).Parent = poseRow
+
+local toolSec = Ui.section("Tools", inspector, 4)
+local toolRow = Ui.row(toolSec, 1)
+local rotBtn, moveBtn
+rotBtn = Ui.button("Rotate", "ghost", "rotate rings on the selected part", function()
+	gizmo:setMode("Rotate")
+	Ui.setActive(rotBtn, true)
+	Ui.setActive(moveBtn, false)
+end)
+moveBtn = Ui.button("Move", "ghost", "move arrows on the selected part", function()
+	gizmo:setMode("Move")
+	Ui.setActive(rotBtn, false)
+	Ui.setActive(moveBtn, true)
+end)
+rotBtn.Parent = toolRow
+moveBtn.Parent = toolRow
+Ui.setActive(rotBtn, true)
+local snapDrop = Ui.dropdown({ "Snap Off", "5", "15", "45" }, "Snap Off", "rotation snap in degrees", function(v)
+	gizmo.snap = tonumber(v) or 0
+end)
+snapDrop.Parent = toolRow
+
+local animSec = Ui.section("Animation", inspector, 5)
+local animRow = Ui.row(animSec, 1)
+local loopBtn
+loopBtn = Ui.button("Loop", "ghost", "does the exported animation loop", function()
+	commit("Loop", function()
+		state.anim.loop = not state.anim.loop
+	end)
+end)
+loopBtn.Parent = animRow
+local prioDrop, setPrioText = Ui.dropdown({ "Core", "Idle", "Movement", "Action", "Action2", "Action3", "Action4" }, "Action", "animation priority in game", function(v)
+	commit("Priority", function()
+		state.anim.priority = v
+	end)
+end)
+prioDrop.Parent = animRow
+
+refreshInspector = function()
+	jointName.Text = state.selJoint or "nothing selected"
+	local key = state.selKey
+	easeInfo.Text = key and string.format("key at %.2fs", key.t) or "default for new keys"
+	setStyleText(key and key.style or state.defStyle)
+	setDirText(key and key.dir or state.defDir)
+	Ui.setActive(loopBtn, state.anim.loop)
+	setPrioText(state.anim.priority)
+end
+
+-- timeline
+timeline = Timeline.new(timelineHolder, {
+	getState = function()
+		return state
+	end,
+	scrub = function(t)
+		play(false)
+		setTime(t)
+	end,
+	selectJoint = selectJoint,
+	selectKey = function(joint, key)
+		state.selJoint = joint
+		state.selKey = key
+		gizmo:set(state.jointByName[joint])
+		play(false)
+		setTime(key.t)
+		timeline:rebuild()
+		refreshInspector()
+	end,
+	moveKey = function(joint, key, t, final)
+		if final then
+			commit("Move Key", function()
+				AnimData.settle(state.anim, joint, key)
+			end)
+			setTime(key.t)
+		else
+			key.t = t
+			AnimData.sort(state.anim.tracks[joint])
+			timeline:rebuild()
+			applyPose()
+		end
+	end,
+	deleteKey = function(joint, key)
+		commit("Delete Key", function()
+			AnimData.removeKey(state.anim, joint, key)
+			if state.selKey == key then
+				state.selKey = nil
+			end
+		end)
+	end,
+})
+
+-- undo/redo reloads from the saved string
+local function reload()
+	if state.rig and state.rig.Parent then
+		state.anim = Store.load(state.rig) or AnimData.new()
+		state.selKey = nil
+		state.time = math.min(state.time, state.anim.length)
+		refreshAll()
+	elseif state.rig then
+		loadRig(nil)
+	end
+end
+ChangeHistoryService.OnUndo:Connect(reload)
+ChangeHistoryService.OnRedo:Connect(reload)
+
+-- open / close
+openButton.Click:Connect(function()
+	widget.Enabled = not widget.Enabled
+end)
+widget:GetPropertyChangedSignal("Enabled"):Connect(function()
+	openButton:SetActive(widget.Enabled)
+	if not widget.Enabled then
+		play(false)
+		resetRig()
+		gizmo:set(nil)
+		plugin:Deactivate()
+	elseif state.rig then
+		selectJoint(state.selJoint)
+		applyPose()
+	end
+end)
+openButton:SetActive(widget.Enabled)
+
+plugin.Unloading:Connect(function()
+	stopLoop()
+	resetRig()
+	gizmo:destroy()
+end)
+
+refreshAll()
+]]></ProtectedString></Properties><Item class="ModuleScript" referent="RBX1"><Properties><string name="Name">AnimData</string><ProtectedString name="Source"><![CDATA[local HttpService = game:GetService("HttpService")
+local Easing = require(script.Parent.Easing)
+
+local AnimData = {}
+local EPS = 1e-4
+
+function AnimData.new()
+	return { length = 2, fps = 30, loop = true, priority = "Action", tracks = {} }
+end
+
+function AnimData.snap(anim, t)
+	return math.round(t * anim.fps) / anim.fps
+end
+
+function AnimData.keyAt(anim, joint, t)
+	local track = anim.tracks[joint]
+	if not track then
+		return nil
+	end
+	for _, k in track do
+		if math.abs(k.t - t) < EPS then
+			return k
+		end
+	end
+	return nil
+end
+
+function AnimData.sort(track)
+	table.sort(track, function(a, b)
+		return a.t < b.t
+	end)
+end
+
+function AnimData.setKey(anim, joint, t, cf, style, dir)
+	local key = AnimData.keyAt(anim, joint, t)
+	if key then
+		key.cf = cf
+		return key
+	end
+	local track = anim.tracks[joint]
+	if not track then
+		track = {}
+		anim.tracks[joint] = track
+	end
+	key = { t = t, cf = cf, style = style or "Cubic", dir = dir or "InOut" }
+	table.insert(track, key)
+	AnimData.sort(track)
+	return key
+end
+
+function AnimData.removeKey(anim, joint, key)
+	local track = anim.tracks[joint]
+	if not track then
+		return
+	end
+	local i = table.find(track, key)
+	if i then
+		table.remove(track, i)
+	end
+	if #track == 0 then
+		anim.tracks[joint] = nil
+	end
+end
+
+-- after dragging a key, drop any other key sitting on the same frame
+function AnimData.settle(anim, joint, moved)
+	local track = anim.tracks[joint]
+	if not track then
+		return
+	end
+	for i = #track, 1, -1 do
+		local k = track[i]
+		if k ~= moved and math.abs(k.t - moved.t) < EPS then
+			table.remove(track, i)
+		end
+	end
+	AnimData.sort(track)
+end
+
+function AnimData.sample(track, t)
+	if not track or #track == 0 then
+		return nil
+	end
+	if t <= track[1].t then
+		return track[1].cf
+	end
+	local last = track[#track]
+	if t >= last.t then
+		return last.cf
+	end
+	for i = 1, #track - 1 do
+		local a, b = track[i], track[i + 1]
+		if t < b.t then
+			local alpha = Easing.alpha(a.style, a.dir, (t - a.t) / (b.t - a.t))
+			return a.cf:Lerp(b.cf, alpha)
+		end
+	end
+	return last.cf
+end
+
+function AnimData.lastKeyTime(anim)
+	local m = 0
+	for _, track in anim.tracks do
+		local k = track[#track]
+		if k and k.t > m then
+			m = k.t
+		end
+	end
+	return m
+end
+
+function AnimData.encode(anim)
+	local out = { v = 1, length = anim.length, fps = anim.fps, loop = anim.loop, priority = anim.priority, tracks = {} }
+	for joint, track in anim.tracks do
+		local list = table.create(#track)
+		for i, k in track do
+			list[i] = { t = k.t, c = { k.cf:GetComponents() }, s = k.style, d = k.dir }
+		end
+		out.tracks[joint] = list
+	end
+	return HttpService:JSONEncode(out)
+end
+
+function AnimData.decode(str)
+	local ok, data = pcall(HttpService.JSONDecode, HttpService, str)
+	if not ok or type(data) ~= "table" then
+		return nil
+	end
+	local anim = AnimData.new()
+	anim.length = data.length or anim.length
+	anim.fps = data.fps or anim.fps
+	anim.loop = data.loop ~= false
+	anim.priority = data.priority or anim.priority
+	for joint, list in data.tracks or {} do
+		local track = {}
+		for _, k in list do
+			table.insert(track, { t = k.t, cf = CFrame.new(table.unpack(k.c)), style = k.s or "Cubic", dir = k.d or "InOut" })
+		end
+		if #track > 0 then
+			AnimData.sort(track)
+			anim.tracks[joint] = track
+		end
+	end
+	return anim
+end
+
+return AnimData
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX2"><Properties><string name="Name">Easing</string><ProtectedString name="Source"><![CDATA[local TweenService = game:GetService("TweenService")
+
+local Easing = {}
+
+Easing.styles = { "Linear", "Constant", "Sine", "Quad", "Cubic", "Quart", "Quint", "Exponential", "Circular", "Back", "Elastic", "Bounce" }
+Easing.directions = { "In", "Out", "InOut" }
+
+function Easing.alpha(style, dir, a)
+	if style == "Constant" then
+		return 0
+	elseif style == "Linear" then
+		return a
+	end
+	return TweenService:GetValue(a, Enum.EasingStyle[style], Enum.EasingDirection[dir])
+end
+
+return Easing
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX3"><Properties><string name="Name">Exporter</string><ProtectedString name="Source"><![CDATA[local AnimData = require(script.Parent.AnimData)
+local Rig = require(script.Parent.Rig)
+
+local Exporter = {}
+local BAKE_FPS = 60
+
+-- styles roblox plays the same as preview, everything else gets baked
+local native = {
+	Linear = Enum.PoseEasingStyle.Linear,
+	Constant = Enum.PoseEasingStyle.Constant,
+}
+
+local function r(t)
+	return math.round(t * 10000) / 10000
+end
+
+local function bakeTrack(track)
+	local out = {}
+	for i, k in track do
+		table.insert(out, { t = r(k.t), cf = k.cf, style = native[k.style] or Enum.PoseEasingStyle.Linear })
+		local nxt = track[i + 1]
+		if nxt and not native[k.style] then
+			local step = 1 / BAKE_FPS
+			local s = k.t + step
+			while s < nxt.t - step * 0.5 do
+				table.insert(out, { t = r(s), cf = AnimData.sample(track, s), style = Enum.PoseEasingStyle.Linear })
+				s += step
+			end
+		end
+	end
+	return out
+end
+
+local function buildSequence(anim, parentOf, rootName, tracks)
+	local kfs = Instance.new("KeyframeSequence")
+	kfs.Loop = anim.loop
+	kfs.Priority = Enum.AnimationPriority[anim.priority]
+
+	local byTime = {}
+	local times = {}
+	for joint, list in tracks do
+		for _, k in list do
+			if not byTime[k.t] then
+				byTime[k.t] = {}
+				table.insert(times, k.t)
+			end
+			byTime[k.t][joint] = k
+		end
+	end
+	table.sort(times)
+
+	local endTime = r(anim.length)
+	if #times == 0 or times[#times] < endTime - 1e-4 then
+		table.insert(times, endTime)
+		byTime[endTime] = byTime[endTime] or {}
+	end
+
+	for _, t in times do
+		local kf = Instance.new("Keyframe")
+		kf.Time = t
+		local rootPose = Instance.new("Pose")
+		rootPose.Name = rootName
+		rootPose.Weight = 0
+		rootPose.Parent = kf
+		local poses = { [rootName] = rootPose }
+
+		local function getPose(name)
+			if poses[name] then
+				return poses[name]
+			end
+			local parent = parentOf[name] and getPose(parentOf[name]) or rootPose
+			local p = Instance.new("Pose")
+			p.Name = name
+			p.Weight = 0
+			p.Parent = parent
+			poses[name] = p
+			return p
+		end
+
+		for joint, k in byTime[t] do
+			if parentOf[joint] then
+				local p = getPose(joint)
+				p.CFrame = k.cf
+				p.Weight = 1
+				p.EasingStyle = k.style
+				p.EasingDirection = Enum.PoseEasingDirection.In
+			end
+		end
+		kf.Parent = kfs
+	end
+	return kfs
+end
+
+function Exporter.build(anim, joints, rootName)
+	local parentOf = {}
+	for _, j in joints do
+		parentOf[j.name] = j.parent
+	end
+	local tracks = {}
+	for joint, track in anim.tracks do
+		tracks[joint] = bakeTrack(track)
+	end
+	return buildSequence(anim, parentOf, rootName, tracks)
+end
+
+-- r7 to r6: solve world pose every frame then fit it onto r6 joints
+function Exporter.buildR6(anim, joints, rootName)
+	local spec = Rig.r6Spec()
+	local parentOf = {}
+	for _, j in spec.joints do
+		parentOf[j.name] = j.parent
+	end
+
+	local tracks = {}
+	local step = 1 / BAKE_FPS
+	local t = 0
+	while t <= anim.length + 1e-6 do
+		local world = Rig.solveWorld(joints, rootName, function(name)
+			return AnimData.sample(anim.tracks[name], t) or CFrame.identity
+		end)
+		world[spec.rootName] = world[spec.rootName] or world[rootName]
+		for _, j in spec.joints do
+			local p0, p1 = world[j.parent], world[j.name]
+			if p0 and p1 then
+				tracks[j.name] = tracks[j.name] or {}
+				table.insert(tracks[j.name], {
+					t = r(t),
+					cf = (p0 * j.c0):Inverse() * p1 * j.c1,
+					style = Enum.PoseEasingStyle.Linear,
+				})
+			end
+		end
+		t += step
+	end
+	return buildSequence(anim, parentOf, spec.rootName, tracks)
+end
+
+return Exporter
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX4"><Properties><string name="Name">Gizmo</string><ProtectedString name="Source"><![CDATA[local CoreGui = game:GetService("CoreGui")
+local Theme = require(script.Parent.Theme)
+
+local Gizmo = {}
+Gizmo.__index = Gizmo
+
+function Gizmo.new()
+	local self = setmetatable({}, Gizmo)
+	self.folder = Instance.new("Folder")
+	self.folder.Name = "KineticGizmo"
+	self.folder.Parent = CoreGui
+
+	self.box = Instance.new("SelectionBox")
+	self.box.Color3 = Theme.crimson
+	self.box.LineThickness = 0.025
+	self.box.SurfaceTransparency = 0.9
+	self.box.SurfaceColor3 = Theme.crimson
+	self.box.Parent = self.folder
+
+	self.arcs = Instance.new("ArcHandles")
+	self.arcs.Parent = self.folder
+
+	self.handles = Instance.new("Handles")
+	self.handles.Style = Enum.HandlesStyle.Movement
+	self.handles.Color3 = Theme.redHint
+	self.handles.Parent = self.folder
+
+	self.mode = "Rotate"
+	self.snap = 0
+	self.hovering = false
+	self.joint = nil
+	self.onChange = nil
+	self.onCommit = nil
+
+	local start, startPart, startBase
+	local function begin()
+		local j = self.joint
+		if not j then
+			return
+		end
+		start = j.motor.Transform
+		startPart = j.part1.CFrame
+		startBase = j.motor.Part0.CFrame * j.motor.C0
+	end
+	local function finish()
+		if start and self.onCommit then
+			self.onCommit()
+		end
+		start = nil
+	end
+
+	self.release = function()
+		finish()
+	end
+	self.arcs.MouseButton1Down:Connect(begin)
+	self.handles.MouseButton1Down:Connect(begin)
+	self.arcs.MouseButton1Up:Connect(finish)
+	self.handles.MouseButton1Up:Connect(finish)
+
+	self.arcs.MouseDrag:Connect(function(axis, angle)
+		local j = self.joint
+		if not (j and start) then
+			return
+		end
+		if self.snap > 0 then
+			local s = math.rad(self.snap)
+			angle = math.round(angle / s) * s
+		end
+		-- part axis into joint space so it spins around the joint pivot
+		local jointAxis = j.motor.C1:VectorToObjectSpace(Vector3.FromAxis(axis))
+		j.motor.Transform = start * CFrame.fromAxisAngle(jointAxis, angle)
+		if self.onChange then
+			self.onChange()
+		end
+	end)
+
+	self.handles.MouseDrag:Connect(function(face, dist)
+		local j = self.joint
+		if not (j and start) then
+			return
+		end
+		if self.snap > 0 then
+			local s = self.snap / 45
+			dist = math.round(dist / s) * s
+		end
+		local worldDir = startPart:VectorToWorldSpace(Vector3.FromNormalId(face))
+		local localDir = startBase:VectorToObjectSpace(worldDir)
+		j.motor.Transform = CFrame.new(localDir * dist) * start
+		if self.onChange then
+			self.onChange()
+		end
+	end)
+
+	for _, h in { self.arcs, self.handles } do
+		h.MouseEnter:Connect(function()
+			self.hovering = true
+		end)
+		h.MouseLeave:Connect(function()
+			self.hovering = false
+		end)
+	end
+	return self
+end
+
+function Gizmo:set(joint)
+	self.joint = joint
+	local part = joint and joint.part1
+	self.box.Adornee = part
+	self.arcs.Adornee = self.mode == "Rotate" and part or nil
+	self.handles.Adornee = self.mode == "Move" and part or nil
+	if not part then
+		self.hovering = false
+	end
+end
+
+function Gizmo:setMode(mode)
+	self.mode = mode
+	self:set(self.joint)
+end
+
+function Gizmo:destroy()
+	self.folder:Destroy()
+end
+
+return Gizmo
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX5"><Properties><string name="Name">Rig</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+local StudioService = game:GetService("StudioService")
+
+local Rig = {}
+
+Rig.spawnKinds = { "R6", "R15", "R7", "My Avatar (R6)", "My Avatar (R15)" }
+
+function Rig.isRig(model)
+	return model:IsA("Model")
+		and (model:FindFirstChildOfClass("Humanoid") or model:FindFirstChildOfClass("AnimationController")) ~= nil
+		and model:FindFirstChildWhichIsA("Motor6D", true) ~= nil
+end
+
+function Rig.find(inst)
+	while inst and inst ~= workspace do
+		if inst:IsA("Model") and Rig.isRig(inst) then
+			return inst
+		end
+		inst = inst.Parent
+	end
+	return nil
+end
+
+function Rig.rootPart(model)
+	local hrp = model:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then
+		return hrp
+	end
+	if model.PrimaryPart then
+		return model.PrimaryPart
+	end
+	-- part that drives others but is never driven
+	local driven = {}
+	for _, m in model:GetDescendants() do
+		if m:IsA("Motor6D") and m.Part1 then
+			driven[m.Part1] = true
+		end
+	end
+	for _, m in model:GetDescendants() do
+		if m:IsA("Motor6D") and m.Part0 and not driven[m.Part0] then
+			return m.Part0
+		end
+	end
+	return nil
+end
+
+-- motors in parent-first order
+function Rig.getJoints(model)
+	local root = Rig.rootPart(model)
+	local children = {}
+	for _, m in model:GetDescendants() do
+		if m:IsA("Motor6D") and m.Part0 and m.Part1 and m.Part1:IsDescendantOf(model) then
+			children[m.Part0] = children[m.Part0] or {}
+			table.insert(children[m.Part0], m)
+		end
+	end
+	local list, queue, seen = {}, { root }, { [root] = true }
+	local head = 1
+	while head <= #queue do
+		local part = queue[head]
+		head += 1
+		for _, m in children[part] or {} do
+			if not seen[m.Part1] then
+				seen[m.Part1] = true
+				table.insert(list, {
+					name = m.Part1.Name,
+					parent = part.Name,
+					motor = m,
+					c0 = m.C0,
+					c1 = m.C1,
+					part1 = m.Part1,
+				})
+				table.insert(queue, m.Part1)
+			end
+		end
+	end
+	return list, root
+end
+
+-- world cframes relative to root, used for retargeting
+function Rig.solveWorld(joints, rootName, getTransform)
+	local world = { [rootName] = CFrame.identity }
+	for _, j in joints do
+		local p0 = world[j.parent]
+		if p0 then
+			world[j.name] = p0 * j.c0 * getTransform(j.name) * j.c1:Inverse()
+		end
+	end
+	return world
+end
+
+local function placeInView(model)
+	local cam = workspace.CurrentCamera
+	local look = cam.CFrame.LookVector * Vector3.new(1, 0, 1)
+	look = look.Magnitude > 0.01 and look.Unit or Vector3.new(0, 0, -1)
+	local pos = cam.CFrame.Position + look * 12
+	local hit = workspace:Raycast(pos + Vector3.new(0, 50, 0), Vector3.new(0, -500, 0))
+	local _, size = model:GetBoundingBox()
+	local y = hit and hit.Position.Y + size.Y / 2 or pos.Y
+	model:PivotTo(CFrame.lookAt(Vector3.new(pos.X, y, pos.Z), Vector3.new(cam.CFrame.Position.X, y, cam.CFrame.Position.Z)))
+end
+
+-- split r6 torso from the legs with an invisible hips part
+local function toR7(model)
+	local hrp = model.HumanoidRootPart
+	local torso = model.Torso
+	local rootJoint = hrp:FindFirstChild("RootJoint")
+	local hips = Instance.new("Part")
+	hips.Name = "Hips"
+	hips.Size = Vector3.new(1.6, 0.2, 0.8)
+	hips.Transparency = 1
+	hips.CanCollide = false
+	hips.CanQuery = false
+	hips.Massless = true
+	hips.CFrame = torso.CFrame * CFrame.new(0, -1, 0)
+	hips.Parent = model
+
+	rootJoint.Part1 = hips
+	rootJoint.C0 = hrp.CFrame:ToObjectSpace(hips.CFrame)
+	rootJoint.C1 = CFrame.identity
+
+	local waist = Instance.new("Motor6D")
+	waist.Name = "Waist"
+	waist.Part0 = hips
+	waist.Part1 = torso
+	waist.C0 = CFrame.identity
+	waist.C1 = torso.CFrame:ToObjectSpace(hips.CFrame)
+	waist.Parent = hips
+
+	for _, name in { "Left Hip", "Right Hip" } do
+		local hip = torso:FindFirstChild(name)
+		if hip then
+			hip.C0 = hips.CFrame:ToObjectSpace(torso.CFrame * hip.C0)
+			hip.Part0 = hips
+			hip.Parent = hips
+		end
+	end
+	model:SetAttribute("KineticRig", "R7")
+end
+
+function Rig.spawn(kind)
+	local desc = Instance.new("HumanoidDescription")
+	if kind:find("Avatar") then
+		local ok, result = pcall(function()
+			return Players:GetHumanoidDescriptionFromUserId(StudioService:GetUserId())
+		end)
+		if ok and result then
+			desc = result
+		else
+			warn("[kinetic] couldn't load your avatar, using default")
+		end
+	end
+	local rigType = (kind == "R15" or kind == "My Avatar (R15)") and Enum.HumanoidRigType.R15 or Enum.HumanoidRigType.R6
+	local model = Players:CreateHumanoidModelFromDescription(desc, rigType)
+	model.Name = "Kinetic_" .. kind:gsub("[^%w]", "")
+	model.HumanoidRootPart.Anchored = true
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum and not hum:FindFirstChildOfClass("Animator") then
+		Instance.new("Animator").Parent = hum
+	end
+	if kind == "R7" then
+		toR7(model)
+	end
+	model:SetAttribute("KineticRig", model:GetAttribute("KineticRig") or (rigType == Enum.HumanoidRigType.R15 and "R15" or "R6"))
+	placeInView(model)
+	model.Parent = workspace
+	return model
+end
+
+local r6Cache
+function Rig.r6Spec()
+	if not r6Cache then
+		local model = Players:CreateHumanoidModelFromDescription(Instance.new("HumanoidDescription"), Enum.HumanoidRigType.R6)
+		local joints, root = Rig.getJoints(model)
+		for _, j in joints do
+			j.motor = nil
+			j.part1 = nil
+		end
+		r6Cache = { joints = joints, rootName = root.Name }
+		model:Destroy()
+	end
+	return r6Cache
+end
+
+-- turn parts/models into a rig that plays as a normal roblox animation
+function Rig.makeAnimatable(items)
+	local model
+	if #items == 1 and items[1]:IsA("Model") then
+		model = items[1]
+	else
+		model = Instance.new("Model")
+		model.Name = "KineticProp"
+		model.Parent = items[1].Parent
+		for _, item in items do
+			item.Parent = model
+		end
+	end
+
+	local parts = {}
+	for _, d in model:GetDescendants() do
+		if d:IsA("BasePart") then
+			table.insert(parts, d)
+		end
+	end
+	if #parts == 0 then
+		return nil
+	end
+
+	local root = Instance.new("Part")
+	root.Name = "KineticRoot"
+	root.Size = Vector3.new(0.5, 0.5, 0.5)
+	root.Transparency = 1
+	root.CanCollide = false
+	root.CanQuery = false
+	root.Anchored = true
+	root.CFrame = model:GetPivot()
+	root.Parent = model
+	model.PrimaryPart = root
+
+	local used = {}
+	for _, part in parts do
+		-- unique names so each part gets its own track
+		local base, name, n = part.Name, part.Name, 1
+		while used[name] do
+			n += 1
+			name = base .. n
+		end
+		used[name] = true
+		part.Name = name
+
+		for _, w in part:GetChildren() do
+			if w:IsA("Weld") or w:IsA("WeldConstraint") or w:IsA("Motor6D") then
+				w:Destroy()
+			end
+		end
+		part.Anchored = false
+		local m = Instance.new("Motor6D")
+		m.Name = name
+		m.Part0 = root
+		m.Part1 = part
+		m.C0 = root.CFrame:ToObjectSpace(part.CFrame)
+		m.Parent = root
+	end
+
+	if not model:FindFirstChildOfClass("AnimationController") then
+		local ctrl = Instance.new("AnimationController")
+		Instance.new("Animator").Parent = ctrl
+		ctrl.Parent = model
+	end
+	model:SetAttribute("KineticRig", "Prop")
+	return model
+end
+
+return Rig
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX6"><Properties><string name="Name">Store</string><ProtectedString name="Source"><![CDATA[local AnimData = require(script.Parent.AnimData)
+
+-- anim data lives in the rig so studio undo + place saves cover it
+local Store = {}
+local NAME = "KineticData"
+
+function Store.load(rig)
+	local v = rig:FindFirstChild(NAME)
+	if v and v:IsA("StringValue") then
+		return AnimData.decode(v.Value)
+	end
+	return nil
+end
+
+function Store.save(rig, anim)
+	local v = rig:FindFirstChild(NAME)
+	if not v then
+		v = Instance.new("StringValue")
+		v.Name = NAME
+		v.Parent = rig
+	end
+	v.Value = AnimData.encode(anim)
+end
+
+return Store
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX7"><Properties><string name="Name">Theme</string><ProtectedString name="Source"><![CDATA[local Theme = {}
+
+-- main colours
+Theme.bg = Color3.fromRGB(17, 16, 16)
+Theme.panel = Color3.fromRGB(24, 22, 22)
+Theme.panel2 = Color3.fromRGB(33, 30, 30)
+Theme.line = Color3.fromRGB(52, 46, 46)
+Theme.crimson = Color3.fromRGB(138, 22, 36)
+Theme.crimsonDark = Color3.fromRGB(92, 14, 24)
+Theme.cream = Color3.fromRGB(241, 233, 219)
+Theme.creamDim = Color3.fromRGB(168, 160, 150)
+Theme.redHint = Color3.fromRGB(196, 58, 70)
+
+-- panel see-through amount
+Theme.glass = 0.12
+
+Theme.font = Font.new("rbxasset://fonts/families/GothamSSm.json")
+Theme.fontBold = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
+
+return Theme
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX8"><Properties><string name="Name">Timeline</string><ProtectedString name="Source"><![CDATA[local Theme = require(script.Parent.Theme)
+local Ui = require(script.Parent.Ui)
+
+local new = Ui.new
+local Timeline = {}
+Timeline.__index = Timeline
+
+local NAME_W = 150
+local ROW_H = 22
+local RULER_H = 22
+
+-- ctx: getState, scrub(t), selectJoint(name), selectKey(joint, key), moveKey(joint, key, t, final), deleteKey(joint, key)
+function Timeline.new(parent, ctx)
+	local self = setmetatable({ ctx = ctx, rows = {} }, Timeline)
+
+	self.frame = new("Frame", {
+		BackgroundColor3 = Theme.panel,
+		BackgroundTransparency = Theme.glass,
+		Size = UDim2.fromScale(1, 1),
+		ClipsDescendants = true,
+		Parent = parent,
+	}, { Ui.corner(5), Ui.stroke(Theme.line, 0.3) })
+
+	local corner = Ui.label("  JOINTS", 10, Theme.redHint, true)
+	corner.AutomaticSize = Enum.AutomaticSize.None
+	corner.Size = UDim2.fromOffset(NAME_W, RULER_H)
+	corner.Parent = self.frame
+
+	self.ruler = new("TextButton", {
+		AutoButtonColor = false,
+		Text = "",
+		BackgroundColor3 = Theme.panel2,
+		BackgroundTransparency = 0.3,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(NAME_W, 0),
+		Size = UDim2.new(1, -NAME_W - 6, 0, RULER_H),
+		Parent = self.frame,
+	})
+	Ui.hint(self.ruler, "click or drag here to scrub through time")
+
+	self.scroll = new("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, RULER_H),
+		Size = UDim2.new(1, 0, 1, -RULER_H),
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 6,
+		ScrollBarImageColor3 = Theme.crimson,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Parent = self.frame,
+	}, { new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }) })
+
+	self.empty = Ui.label("spawn a rig or select one, then hit Use Selected", 13, Theme.creamDim)
+	self.empty.AutomaticSize = Enum.AutomaticSize.None
+	self.empty.Size = UDim2.new(1, 0, 1, -RULER_H)
+	self.empty.Position = UDim2.fromOffset(0, RULER_H)
+	self.empty.TextXAlignment = Enum.TextXAlignment.Center
+	self.empty.Parent = self.frame
+
+	local laneArea = new("Frame", {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(NAME_W, 0),
+		Size = UDim2.new(1, -NAME_W - 6, 1, 0),
+		ZIndex = 5,
+		Parent = self.frame,
+	})
+	self.laneArea = laneArea
+	self.playhead = new("Frame", {
+		BackgroundColor3 = Theme.cream,
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 2, 1, 0),
+		ZIndex = 6,
+		Parent = laneArea,
+	}, {
+		new("Frame", {
+			BackgroundColor3 = Theme.crimson,
+			Size = UDim2.fromOffset(10, 10),
+			Position = UDim2.fromOffset(-4, 0),
+			BorderSizePixel = 0,
+			ZIndex = 7,
+		}, { Ui.corner(2) }),
+	})
+
+	self.ruler.InputBegan:Connect(function(input)
+		if input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+			return
+		end
+		self.ctx.scrub(self:timeAt(input.Position.X))
+		Ui.beginDrag(function(pos)
+			self.ctx.scrub(self:timeAt(pos.X))
+		end)
+	end)
+	return self
+end
+
+function Timeline:timeAt(x)
+	local st = self.ctx.getState()
+	local a = (x - self.laneArea.AbsolutePosition.X) / math.max(self.laneArea.AbsoluteSize.X, 1)
+	local t = math.clamp(a, 0, 1) * st.anim.length
+	return math.round(t * st.anim.fps) / st.anim.fps
+end
+
+function Timeline:setPlayhead(t, length)
+	self.playhead.Position = UDim2.new(t / length, -1, 0, 0)
+end
+
+function Timeline:drawRuler(length)
+	for _, c in self.ruler:GetChildren() do
+		c:Destroy()
+	end
+	local step = length <= 3 and 0.25 or length <= 8 and 0.5 or length <= 20 and 1 or 5
+	local n = math.floor(length / step + 1e-6)
+	for i = 0, n do
+		local t = i * step
+		local major = math.abs(t - math.round(t)) < 1e-6 or step >= 1
+		new("Frame", {
+			BackgroundColor3 = major and Theme.creamDim or Theme.line,
+			BorderSizePixel = 0,
+			Position = UDim2.new(t / length, 0, 1, major and -9 or -5),
+			Size = UDim2.new(0, 1, 0, major and 9 or 5),
+			Parent = self.ruler,
+		})
+		if major then
+			local l = Ui.label(string.format("%gs", t), 10, Theme.creamDim)
+			l.AutomaticSize = Enum.AutomaticSize.None
+			l.Size = UDim2.fromOffset(30, 12)
+			l.Position = UDim2.new(t / length, 3, 0, 1)
+			l.Parent = self.ruler
+		end
+	end
+end
+
+function Timeline:rebuild()
+	local st = self.ctx.getState()
+	for _, c in self.scroll:GetChildren() do
+		if c:IsA("GuiObject") then
+			c:Destroy()
+		end
+	end
+	self.rows = {}
+	self.empty.Visible = st.rig == nil
+	self.playhead.Visible = st.rig ~= nil
+	if not st.rig then
+		return
+	end
+	local length = st.anim.length
+	self:drawRuler(length)
+
+	for i, j in st.joints do
+		local selected = st.selJoint == j.name
+		local row = new("Frame", {
+			BackgroundColor3 = selected and Theme.crimsonDark or (i % 2 == 0 and Theme.panel2 or Theme.panel),
+			BackgroundTransparency = selected and 0.2 or 0.5,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, -6, 0, ROW_H),
+			LayoutOrder = i,
+			Parent = self.scroll,
+		})
+		local nameBtn = new("TextButton", {
+			AutoButtonColor = false,
+			BackgroundTransparency = 1,
+			Size = UDim2.new(0, NAME_W, 1, 0),
+			Text = "  " .. j.name,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextColor3 = selected and Theme.cream or Theme.creamDim,
+			TextSize = 12,
+			FontFace = selected and Theme.fontBold or Theme.font,
+			Parent = row,
+		})
+		nameBtn.Activated:Connect(function()
+			self.ctx.selectJoint(j.name)
+		end)
+		local lane = new("Frame", {
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(NAME_W, 0),
+			Size = UDim2.new(1, -NAME_W, 1, 0),
+			Parent = row,
+		})
+
+		for _, key in st.anim.tracks[j.name] or {} do
+			local isSel = st.selKey == key
+			local d = new("TextButton", {
+				AutoButtonColor = false,
+				Text = "",
+				BackgroundColor3 = isSel and Theme.cream or Theme.crimson,
+				BorderSizePixel = 0,
+				Size = UDim2.fromOffset(9, 9),
+				Position = UDim2.new(key.t / length, -4, 0.5, -4),
+				Rotation = key.style == "Constant" and 0 or 45,
+				ZIndex = 3,
+				Parent = lane,
+			}, { Ui.stroke(isSel and Theme.redHint or Theme.cream, isSel and 0 or 0.6) })
+			Ui.hint(d, "drag to move key  |  right click to delete  |  " .. key.style .. " " .. key.dir)
+			d.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.MouseButton2 then
+					self.ctx.deleteKey(j.name, key)
+				elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+					self.ctx.selectKey(j.name, key)
+					local moved = false
+					Ui.beginDrag(function(pos)
+						local t = self:timeAt(pos.X)
+						if t ~= key.t then
+							moved = true
+							self.ctx.moveKey(j.name, key, t, false)
+						end
+					end, function()
+						if moved then
+							self.ctx.moveKey(j.name, key, key.t, true)
+						end
+					end)
+				end
+			end)
+		end
+	end
+	self:setPlayhead(st.time, length)
+end
+
+return Timeline
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX9"><Properties><string name="Name">Ui</string><ProtectedString name="Source"><![CDATA[local TweenService = game:GetService("TweenService")
+local Theme = require(script.Parent.Theme)
+
+local Ui = {}
+Ui.overlay = nil
+Ui.onHint = nil
+
+local hoverTween = TweenInfo.new(0.12)
+local baseColors = setmetatable({}, { __mode = "k" })
+
+local function new(class, props, children)
+	local inst = Instance.new(class)
+	local parent
+	if props then
+		for k, v in props do
+			if k == "Parent" then
+				parent = v
+			else
+				(inst :: any)[k] = v
+			end
+		end
+	end
+	if children then
+		for _, child in children do
+			child.Parent = inst
+		end
+	end
+	if parent then
+		inst.Parent = parent
+	end
+	return inst
+end
+Ui.new = new
+
+function Ui.corner(r)
+	return new("UICorner", { CornerRadius = UDim.new(0, r or 4) })
+end
+
+function Ui.stroke(color, transparency, thickness)
+	return new("UIStroke", {
+		Color = color,
+		Transparency = transparency or 0,
+		Thickness = thickness or 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	})
+end
+
+function Ui.padding(x, y)
+	y = y or x
+	return new("UIPadding", {
+		PaddingLeft = UDim.new(0, x),
+		PaddingRight = UDim.new(0, x),
+		PaddingTop = UDim.new(0, y),
+		PaddingBottom = UDim.new(0, y),
+	})
+end
+
+function Ui.list(dir, gap)
+	return new("UIListLayout", {
+		FillDirection = dir or Enum.FillDirection.Horizontal,
+		Padding = UDim.new(0, gap or 4),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		VerticalAlignment = Enum.VerticalAlignment.Center,
+	})
+end
+
+function Ui.hint(gui, text)
+	gui.MouseEnter:Connect(function()
+		if Ui.onHint then
+			Ui.onHint(text)
+		end
+	end)
+	gui.MouseLeave:Connect(function()
+		if Ui.onHint then
+			Ui.onHint(nil)
+		end
+	end)
+end
+
+function Ui.label(text, size, color, bold)
+	return new("TextLabel", {
+		BackgroundTransparency = 1,
+		Text = text,
+		TextSize = size or 13,
+		TextColor3 = color or Theme.cream,
+		FontFace = bold and Theme.fontBold or Theme.font,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Size = UDim2.new(0, 0, 1, 0),
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+end
+
+-- styles: primary (cream), accent (crimson), ghost (dark)
+local styles = {
+	primary = { bg = Theme.cream, text = Theme.bg, stroke = Theme.redHint, strokeT = 0.35 },
+	accent = { bg = Theme.crimson, text = Theme.cream, stroke = Theme.redHint, strokeT = 0.5 },
+	ghost = { bg = Theme.panel2, text = Theme.cream, stroke = Theme.line, strokeT = 0 },
+}
+
+function Ui.button(text, style, hint, onClick, width)
+	local s = styles[style or "ghost"]
+	local btn = new("TextButton", {
+		AutoButtonColor = false,
+		BackgroundColor3 = s.bg,
+		BackgroundTransparency = style == "ghost" and Theme.glass or 0,
+		Text = text,
+		TextColor3 = s.text,
+		TextSize = 12,
+		FontFace = Theme.fontBold,
+		Size = UDim2.new(0, width or 0, 0, 24),
+		AutomaticSize = width and Enum.AutomaticSize.None or Enum.AutomaticSize.X,
+	}, {
+		Ui.corner(4),
+		Ui.stroke(s.stroke, s.strokeT),
+		Ui.padding(9, 0),
+	})
+	baseColors[btn] = { bg = s.bg, text = s.text }
+	btn.MouseEnter:Connect(function()
+		if btn:GetAttribute("Active") then
+			return
+		end
+		TweenService:Create(btn, hoverTween, { BackgroundColor3 = baseColors[btn].bg:Lerp(Theme.redHint, 0.18) }):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		if btn:GetAttribute("Active") then
+			return
+		end
+		TweenService:Create(btn, hoverTween, { BackgroundColor3 = baseColors[btn].bg }):Play()
+	end)
+	if hint then
+		Ui.hint(btn, hint)
+	end
+	if onClick then
+		btn.Activated:Connect(onClick)
+	end
+	return btn
+end
+
+-- toggle look for mode buttons
+function Ui.setActive(btn, on)
+	local base = baseColors[btn]
+	btn:SetAttribute("Active", on)
+	btn.BackgroundColor3 = on and Theme.crimson or base.bg
+	btn.TextColor3 = on and Theme.cream or base.text
+end
+
+local openMenu
+
+function Ui.closeMenu()
+	if openMenu then
+		openMenu:Destroy()
+		openMenu = nil
+	end
+end
+
+function Ui.openMenu(anchor, options, onPick)
+	Ui.closeMenu()
+	local ov = Ui.overlay
+	local rowH = 22
+	local h = math.min(#options * rowH, 220)
+	local w = math.max(anchor.AbsoluteSize.X, 130)
+	local x = anchor.AbsolutePosition.X - ov.AbsolutePosition.X
+	local y = anchor.AbsolutePosition.Y - ov.AbsolutePosition.Y + anchor.AbsoluteSize.Y + 2
+	if y + h > ov.AbsoluteSize.Y then
+		y = anchor.AbsolutePosition.Y - ov.AbsolutePosition.Y - h - 2
+	end
+	x = math.clamp(x, 0, math.max(ov.AbsoluteSize.X - w, 0))
+
+	local blocker = new("TextButton", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "",
+		ZIndex = 50,
+		Parent = ov,
+	})
+	local list = new("ScrollingFrame", {
+		Position = UDim2.fromOffset(x, math.max(y, 0)),
+		Size = UDim2.fromOffset(w, h),
+		CanvasSize = UDim2.fromOffset(0, #options * rowH),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = Theme.crimson,
+		BackgroundColor3 = Theme.panel2,
+		BorderSizePixel = 0,
+		ZIndex = 51,
+		Parent = blocker,
+	}, { Ui.corner(4), Ui.stroke(Theme.crimson, 0.4) })
+
+	for i, opt in options do
+		local row = new("TextButton", {
+			AutoButtonColor = false,
+			Position = UDim2.fromOffset(0, (i - 1) * rowH),
+			Size = UDim2.new(1, 0, 0, rowH),
+			BackgroundColor3 = Theme.crimson,
+			BackgroundTransparency = 1,
+			Text = "  " .. opt,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextColor3 = Theme.cream,
+			TextSize = 12,
+			FontFace = Theme.font,
+			ZIndex = 52,
+			Parent = list,
+		})
+		row.MouseEnter:Connect(function()
+			row.BackgroundTransparency = 0.3
+		end)
+		row.MouseLeave:Connect(function()
+			row.BackgroundTransparency = 1
+		end)
+		row.Activated:Connect(function()
+			Ui.closeMenu()
+			onPick(opt)
+		end)
+	end
+	blocker.Activated:Connect(Ui.closeMenu)
+	openMenu = blocker
+end
+
+function Ui.dropdown(options, current, hint, onPick, width)
+	local btn = Ui.button(current .. "  v", "ghost", hint, nil, width)
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	local function set(v)
+		btn.Text = v .. "  v"
+	end
+	btn.Activated:Connect(function()
+		local opts = type(options) == "function" and options() or options
+		Ui.openMenu(btn, opts, function(v)
+			set(v)
+			onPick(v)
+		end)
+	end)
+	return btn, set
+end
+
+function Ui.section(title, parent, order)
+	local frame = new("Frame", {
+		BackgroundColor3 = Theme.panel,
+		BackgroundTransparency = Theme.glass,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = order or 0,
+		Parent = parent,
+	}, {
+		Ui.corner(5),
+		Ui.stroke(Theme.line, 0.3),
+		Ui.padding(8, 7),
+		new("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	local head = Ui.label(string.upper(title), 10, Theme.redHint, true)
+	head.Size = UDim2.new(1, 0, 0, 12)
+	head.AutomaticSize = Enum.AutomaticSize.None
+	head.LayoutOrder = -1
+	head.Parent = frame
+	return frame
+end
+
+-- wrapping row of buttons inside a section
+function Ui.row(parent, order)
+	return new("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = order or 0,
+		Parent = parent,
+	}, {
+		new("UIGridLayout", {
+			CellSize = UDim2.new(0.5, -3, 0, 24),
+			CellPadding = UDim2.fromOffset(5, 5),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}),
+	})
+end
+
+-- full screen catcher so drags keep tracking anywhere in the widget
+function Ui.beginDrag(onMove, onEnd)
+	local catcher = new("TextButton", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "",
+		ZIndex = 100,
+		Parent = Ui.overlay,
+	})
+	local done = false
+	local function finish()
+		if done then
+			return
+		end
+		done = true
+		catcher:Destroy()
+		if onEnd then
+			onEnd()
+		end
+	end
+	catcher.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement then
+			onMove(Vector2.new(input.Position.X, input.Position.Y))
+		end
+	end)
+	catcher.MouseButton1Up:Connect(finish)
+	catcher.MouseLeave:Connect(finish)
+end
+
+return Ui
+]]></ProtectedString></Properties></Item></Item></roblox>

@@ -24,9 +24,13 @@ local StarterPack = game:GetService("StarterPack")
 local VERSION = "1.0.0"
 local new = Ui.new
 
+-- paste uploaded icon ids here
+local ICON_MAIN = "rbxassetid://0"
+local ICON_TOOLS = "rbxassetid://0"
+
 local toolbar = plugin:CreateToolbar("Kinetic")
-local animButton = toolbar:CreateButton("Kinetic Animator", "Open the timeline", "")
-local toolsButton = toolbar:CreateButton("Kinetic Tools", "Open the tools panel", "")
+local animButton = toolbar:CreateButton("Kinetic Animator", "Open the timeline", ICON_MAIN)
+local toolsButton = toolbar:CreateButton("Kinetic Tools", "Open the tools panel", ICON_TOOLS)
 animButton.ClickableWhenViewportHidden = true
 toolsButton.ClickableWhenViewportHidden = true
 

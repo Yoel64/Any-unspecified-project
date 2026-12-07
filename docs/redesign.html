@@ -117,6 +117,14 @@ body{width:1600px;height:900px;overflow:hidden;font-family:Inter,sans-serif;colo
 .slider .tr::before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--v);border-radius:2px;background:linear-gradient(90deg,var(--crim),var(--crim2))}
 .slider .tr i{position:absolute;left:var(--v);top:-4px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--cream);box-shadow:0 0 0 2px var(--crim)}
 .slider span{font-family:"JetBrains Mono",monospace;font-size:10px;color:var(--cream);width:30px;text-align:right}
+.fold{border-radius:9px;background:rgba(0,0,0,.18);border:1px solid var(--line);margin-bottom:6px;overflow:hidden}
+.fold.open{background:rgba(0,0,0,.12);border-color:rgba(176,36,58,.35)}
+.fh{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;font-weight:700;font-size:11px;color:var(--cream)}
+.fh .chev{color:var(--crim2);font-size:10px;width:10px}
+.fh .sum{margin-left:auto;color:var(--creamMute);font-weight:500;font-size:10px;display:flex;align-items:center;gap:6px}
+.fh .sum svg{width:22px;height:14px}
+.fb{padding:2px 10px 10px}
+.tip{color:var(--creamMute);font-size:10px;text-align:center;margin-top:10px}
 .label{position:absolute;font-family:Inter;font-weight:700;font-size:12px;color:#fff;background:rgba(0,0,0,.55);padding:3px 8px;border-radius:5px}
 </style></head><body>
 <div class="floor"></div>
@@ -151,13 +159,11 @@ body{width:1600px;height:900px;overflow:hidden;font-family:Inter,sans-serif;colo
   </div>
   <div class="bar">
     <div class="chip"><span class="dot"></span>Kinetic_R7 <small>R7 ▾</small></div>
-    <div class="btn">＋ Spawn</div><div class="btn">◎ Use Selected</div>
     <div class="sp"></div>
     <div class="trans"><div class="tb">⏮</div><div class="tb">◀</div><div class="tb play">▶</div><div class="tb">▶</div><div class="tb">⏭</div><div class="tb on">⟲</div></div>
     <div class="time">00:01.24<span> / 02.00</span></div><div class="frame">F 37</div>
     <div class="sp"></div>
-    <div class="seg"><span>0.5x</span><span class="on">1x</span><span>2x</span></div>
-    <div class="chip"><small>FPS</small>30</div>
+    <div class="chip"><small>1x · 30fps ▾</small></div>
     <div class="btn red">⇪ Export</div>
   </div>
   <div class="body">
@@ -172,8 +178,7 @@ body{width:1600px;height:900px;overflow:hidden;font-family:Inter,sans-serif;colo
       <div class="row sel"><span class="sw" style="background:#b0243a"></span>Right Arm<span class="ind">◉</span></div>
       <div class="row"><span class="sw" style="background:#a89d93"></span>Left Arm<span class="ind">◉</span></div>
       <div class="row"><span class="sw" style="background:#a89d93"></span>Right Leg<span class="ind">◉</span></div>
-      <div class="row grp"><i>▾</i> PROPS</div>
-      <div class="row"><span class="sw" style="background:#9a5ad8"></span>Pickaxe<span class="ind">◉</span></div>
+      <div class="row grp"><i>▸</i> PROPS <span class="ind">1</span></div>
     </div>
     <div class="lane">
       <div class="ruler">
@@ -191,17 +196,16 @@ body{width:1600px;height:900px;overflow:hidden;font-family:Inter,sans-serif;colo
       <div class="lrow"><div class="seg2" style="left:20px;width:620px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:416px"></div><div class="k sm" style="left:636px"></div></div>
       <div class="lrow"><div class="seg2" style="left:20px;width:880px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:896px"></div></div>
       <div class="lrow grp"></div>
-      <div class="lrow"><div class="seg2" style="left:20px;width:620px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:336px"></div><div class="k sm" style="left:636px"></div></div>
     </div>
   </div>
   <div class="status">
     <span>◆ <b>Right Arm</b> · key at F 37 · Ease Out Quad</span><span>|</span><span>Drag a limb to pose · <b>K</b> to key · <b>Space</b> play</span>
-    <div class="sp"></div><span>zoom</span><div class="zoom"><i></i></div><span>⊟ Onion</span><span style="color:var(--crim2)">● Pin Feet</span>
+    <div class="sp"></div><span>zoom</span><div class="zoom"><i></i></div>
   </div>
 </div>
 
 <!-- inspector -->
-<div class="win grain" style="left:1275px;top:20px;width:300px;height:858px">
+<div class="win grain" style="left:1275px;top:20px;width:300px;height:478px">
   <div class="title"><div class="logo"><i></i></div><div class="brand" style="letter-spacing:.12em">INSPECTOR</div><div class="sp"></div><div class="wbtn">–</div><div class="wbtn x">×</div></div>
   <div class="tabs">
     <div class="tab on"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7M7 11l5-2 5 2M9 21l3-6 3 6"/></svg>Pose</div>
@@ -214,43 +218,17 @@ body{width:1600px;height:900px;overflow:hidden;font-family:Inter,sans-serif;colo
   <div class="pane">
     <div class="sel-card"><div class="ic"><i></i></div><div><h3>Right Arm</h3><p>Shoulder joint · keyed at F 37</p></div><div class="sp"></div><div class="btn cream" style="height:24px;font-size:10px">◆ Key</div></div>
 
-    <div class="sec"><h4>TRANSFORM</h4>
+    <div class="fold open"><div class="fh"><span class="chev">▾</span>Transform<span class="sum">Rotate</span></div><div class="fb">
       <div class="seg" style="margin-bottom:6px"><span class="on" style="flex:1;text-align:center">⟳ Rotate</span><span style="flex:1;text-align:center">✥ Move</span><span style="flex:1;text-align:center">⤳ IK</span></div>
-      <div class="g3" style="margin-bottom:5px"><div class="field x"><b>X</b>-55.0°</div><div class="field y"><b>Y</b>12.5°</div><div class="field z"><b>Z</b>0.0°</div></div>
-      <div class="g3"><div class="field x"><b>X</b>0.00</div><div class="field y"><b>Y</b>0.00</div><div class="field z"><b>Z</b>0.00</div></div>
-    </div>
+      <div class="g3"><div class="field x"><b>X</b>-55.0°</div><div class="field y"><b>Y</b>12.5°</div><div class="field z"><b>Z</b>0.0°</div></div>
+    </div></div>
 
-    <div class="sec"><h4>DRAGGING</h4>
-      <div class="toggle">Axes follow rig <div class="seg"><span class="on">Rig</span><span>Local</span></div></div>
-      <div class="toggle">Advanced plane drag <div class="sw2"><i></i></div></div>
-      <div class="toggle">Pin feet while posing <div class="sw2 on"><i></i></div></div>
-      <div class="slider" style="--v:30%">Snap<div class="tr"><i></i></div><span>15°</span></div>
-    </div>
-
-    <div class="sec"><h4>EASING</h4>
-      <div class="ease">
-        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20L32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Linear</div>
-        <div class="ec on"><svg viewBox="0 0 34 22"><path d="M2 20C14 20 20 2 32 2" stroke="#f3e8dc" stroke-width="2" fill="none"/></svg>Quad</div>
-        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C22 20 12 2 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Cubic</div>
-        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C8 2 12 -2 16 8S24 4 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Elastic</div>
-        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C10 20 14 0 22 4S28 2 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Back</div>
-        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20Q8 4 12 14Q18 2 22 8Q28 2 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Bounce</div>
-        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20H17V2H32" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Constant</div>
-        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C2 6 32 16 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Sine</div>
-      </div>
-      <div class="seg" style="margin-top:6px"><span style="flex:1;text-align:center">In</span><span class="on" style="flex:1;text-align:center">Out</span><span style="flex:1;text-align:center">In/Out</span></div>
-    </div>
-
-    <div class="sec"><h4>MIRROR</h4>
-      <div class="g2"><div class="btn">⧉ Copy</div><div class="btn">⎘ Paste</div><div class="btn">⇆ Flip Pose</div><div class="btn">L → R</div></div>
-    </div>
-
-    <div class="sec"><h4>ONION SKIN</h4>
-      <div class="toggle">Show ghosts <div class="sw2 on"><i></i></div></div>
-      <div class="slider" style="--v:40%">Frames<div class="tr"><i></i></div><span>2</span></div>
-      <div class="toggle">Colour <div style="display:flex;gap:5px"><span class="sw" style="width:16px;height:16px;border-radius:4px;background:#b0243a;box-shadow:0 0 0 2px #f3e8dc"></span><span class="sw" style="width:16px;height:16px;border-radius:4px;background:#4a8fdc"></span><span class="sw" style="width:16px;height:16px;border-radius:4px;background:#e5c07b"></span></div></div>
-    </div>
-  </div>
+    <div class="fold"><div class="fh"><span class="chev">▸</span>Easing<span class="sum"><svg viewBox="0 0 34 22"><path d="M2 20C14 20 20 2 32 2" stroke="#b0243a" stroke-width="2.5" fill="none"/></svg>Quad · Out</span></div></div>
+    <div class="fold"><div class="fh"><span class="chev">▸</span>Dragging<span class="sum">Rig axes · Pin feet</span></div></div>
+    <div class="fold"><div class="fh"><span class="chev">▸</span>Mirror &amp; Copy<span class="sum">L → R</span></div></div>
+    <div class="fold"><div class="fh"><span class="chev">▸</span>Onion Skin<span class="sum"><span class="sw" style="background:#b0243a"></span>On · 2</span></div></div>
+    <div class="tip">click a section to open it</div>
+  </div></div>
 </div>
 
 <div class="label" style="left:640px;top:120px">Kinetic_R7</div>

@@ -5328,22 +5328,36 @@ local function addGrid(part)
 	end
 end
 
--- the r6 head mesh won't draw textures, swap it for a block head and keep the neck in place
-local HEAD = Vector3.new(1.2, 1.2, 1.2)
-local function blockHead(model)
+-- r6 head stays round: no grid (meshes can't draw it), just matte in the grid's overall colour
+local HEAD_COLOR = Color3.fromRGB(88, 92, 104) -- head colour here
+local HEAD_SIZE = Vector3.new(2, 1, 1)
+local function roundHead(model)
 	local head = model:FindFirstChild("Head")
-	local mesh = head and head:IsA("Part") and head:FindFirstChildOfClass("SpecialMesh")
-	if not mesh then
+	if not (head and head:IsA("Part")) then
 		return
 	end
-	local scale = HEAD / head.Size
-	mesh:Destroy()
-	for _, m in model:GetDescendants() do
-		if m:IsA("Motor6D") and m.Part1 == head then
-			m.C1 = CFrame.new(m.C1.Position * scale) * m.C1.Rotation
+	for _, t in head:GetChildren() do
+		if t.Name == "KineticGrid" then
+			t:Destroy()
 		end
 	end
-	head.Size = HEAD
+	-- undo the block head an older build made
+	if not head:FindFirstChildOfClass("SpecialMesh") then
+		local scale = HEAD_SIZE / head.Size
+		for _, m in model:GetDescendants() do
+			if m:IsA("Motor6D") and m.Part1 == head then
+				m.C1 = CFrame.new(m.C1.Position * scale) * m.C1.Rotation
+			end
+		end
+		head.Size = HEAD_SIZE
+		local mesh = Instance.new("SpecialMesh")
+		mesh.MeshType = Enum.MeshType.Head
+		mesh.Scale = Vector3.new(1.25, 1.25, 1.25)
+		mesh.Parent = head
+	end
+	head.Color = HEAD_COLOR
+	head.Material = Enum.Material.SmoothPlastic
+	head.Reflectance = 0
 end
 
 -- baseplate look: grey parts with the grid on every face
@@ -5352,7 +5366,6 @@ local function gridSkin(model)
 	if bodyColors then
 		bodyColors:Destroy()
 	end
-	blockHead(model)
 	for _, part in model:GetDescendants() do
 		if not part:IsA("BasePart") or part.Transparency >= 1 then
 			continue
@@ -5361,6 +5374,7 @@ local function gridSkin(model)
 		part.Material = Enum.Material.SmoothPlastic
 		addGrid(part)
 	end
+	roundHead(model)
 end
 
 -- older kinetic rigs had the grid in the mesh texture (invisible head), fix those
@@ -5378,9 +5392,8 @@ function Rig.repairSkin(model)
 			addGrid(part)
 		end
 	end
-	local head = model:FindFirstChild("Head")
-	if head and head:FindFirstChild("KineticGrid") then
-		blockHead(model)
+	if model:FindFirstChild("KineticGrid", true) then
+		roundHead(model)
 	end
 end
 

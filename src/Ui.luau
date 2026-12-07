@@ -4,9 +4,11 @@ local Theme = require(script.Parent.Theme)
 local Ui = {}
 Ui.overlay = nil
 Ui.onHint = nil
+-- set by the plugin so folds remember open / closed
+Ui.store = nil
 
-local hoverTween = TweenInfo.new(0.12)
-local baseColors = setmetatable({}, { __mode = "k" })
+local quick = TweenInfo.new(0.12)
+local base = setmetatable({}, { __mode = "k" })
 
 local function new(class, props, children)
 	local inst = Instance.new(class)
@@ -32,8 +34,13 @@ local function new(class, props, children)
 end
 Ui.new = new
 
+local function tween(inst, props)
+	TweenService:Create(inst, quick, props):Play()
+end
+Ui.tween = tween
+
 function Ui.corner(r)
-	return new("UICorner", { CornerRadius = UDim.new(0, r or 4) })
+	return new("UICorner", { CornerRadius = UDim.new(0, r or 5) })
 end
 
 function Ui.stroke(color, transparency, thickness)
@@ -64,6 +71,32 @@ function Ui.list(dir, gap)
 	})
 end
 
+function Ui.gradient(a, b, rot)
+	return new("UIGradient", {
+		Color = ColorSequence.new(a, b),
+		Rotation = rot or 90,
+	})
+end
+
+-- tiled noise on top of a glass panel
+function Ui.grain(parent, z)
+	if Theme.grain == "" then
+		return nil
+	end
+	return new("ImageLabel", {
+		Name = "Grain",
+		BackgroundTransparency = 1,
+		Image = Theme.grain,
+		ImageTransparency = 0.93,
+		ScaleType = Enum.ScaleType.Tile,
+		TileSize = UDim2.fromOffset(128, 128),
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = z or 30,
+		Active = false,
+		Parent = parent,
+	}, { Ui.corner(8) })
+end
+
 function Ui.hint(gui, text)
 	gui.MouseEnter:Connect(function()
 		if Ui.onHint then
@@ -90,11 +123,11 @@ function Ui.label(text, size, color, bold)
 	})
 end
 
--- styles: primary (cream), accent (crimson), ghost (dark)
+-- primary = cream, accent = crimson, ghost = see through
 local styles = {
-	primary = { bg = Theme.cream, text = Theme.bg, stroke = Theme.redHint, strokeT = 0.35 },
-	accent = { bg = Theme.crimson, text = Theme.cream, stroke = Theme.redHint, strokeT = 0.5 },
-	ghost = { bg = Theme.panel2, text = Theme.cream, stroke = Theme.line, strokeT = 0 },
+	primary = { bg = Theme.cream, t = 0, text = Theme.crimsonDark, stroke = Theme.cream, st = 0.2 },
+	accent = { bg = Theme.crimson2, t = 0, text = Theme.cream, stroke = Theme.redHint, st = 0.25 },
+	ghost = { bg = Theme.cream, t = 0.94, text = Theme.cream, stroke = Theme.cream, st = 0.86 },
 }
 
 function Ui.button(text, style, hint, onClick, width)
@@ -102,30 +135,40 @@ function Ui.button(text, style, hint, onClick, width)
 	local btn = new("TextButton", {
 		AutoButtonColor = false,
 		BackgroundColor3 = s.bg,
-		BackgroundTransparency = style == "ghost" and Theme.glass or 0,
+		BackgroundTransparency = s.t,
 		Text = text,
 		TextColor3 = s.text,
 		TextSize = 12,
-		FontFace = Theme.fontBold,
+		FontFace = Theme.fontSemi,
+		TextTruncate = Enum.TextTruncate.AtEnd,
 		Size = UDim2.new(0, width or 0, 0, 24),
 		AutomaticSize = width and Enum.AutomaticSize.None or Enum.AutomaticSize.X,
 	}, {
-		Ui.corner(4),
-		Ui.stroke(s.stroke, s.strokeT),
+		Ui.corner(6),
+		Ui.stroke(s.stroke, s.st),
 		Ui.padding(9, 0),
 	})
-	baseColors[btn] = { bg = s.bg, text = s.text }
+	if style == "primary" then
+		Ui.gradient(Color3.new(1, 1, 1), Color3.fromRGB(226, 208, 192)).Parent = btn
+	elseif style == "accent" then
+		Ui.gradient(Color3.fromRGB(255, 225, 225), Color3.fromRGB(200, 170, 170)).Parent = btn
+	end
+	base[btn] = s
 	btn.MouseEnter:Connect(function()
 		if btn:GetAttribute("Active") then
 			return
 		end
-		TweenService:Create(btn, hoverTween, { BackgroundColor3 = baseColors[btn].bg:Lerp(Theme.redHint, 0.18) }):Play()
+		if s.t > 0 then
+			tween(btn, { BackgroundTransparency = s.t - 0.07 })
+		else
+			tween(btn, { BackgroundColor3 = s.bg:Lerp(Color3.new(1, 1, 1), 0.12) })
+		end
 	end)
 	btn.MouseLeave:Connect(function()
 		if btn:GetAttribute("Active") then
 			return
 		end
-		TweenService:Create(btn, hoverTween, { BackgroundColor3 = baseColors[btn].bg }):Play()
+		tween(btn, { BackgroundTransparency = s.t, BackgroundColor3 = s.bg })
 	end)
 	if hint then
 		Ui.hint(btn, hint)
@@ -136,12 +179,135 @@ function Ui.button(text, style, hint, onClick, width)
 	return btn
 end
 
--- toggle look for mode buttons
+-- lit up look for on/off buttons
 function Ui.setActive(btn, on)
-	local base = baseColors[btn]
+	local s = base[btn] or styles.ghost
 	btn:SetAttribute("Active", on)
-	btn.BackgroundColor3 = on and Theme.crimson or base.bg
-	btn.TextColor3 = on and Theme.cream or base.text
+	btn.BackgroundColor3 = on and Theme.crimson2 or s.bg
+	btn.BackgroundTransparency = on and 0.35 or s.t
+	btn.TextColor3 = on and Theme.cream or s.text
+	local st = btn:FindFirstChildWhichIsA("UIStroke")
+	if st then
+		st.Color = on and Theme.redHint or s.stroke
+		st.Transparency = on and 0.2 or s.st
+	end
+end
+
+-- label on the left, switch on the right
+function Ui.toggle(text, on, hint, onChange)
+	local row = new("TextButton", {
+		AutoButtonColor = false,
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 24),
+	})
+	local l = Ui.label(text, 12, Theme.creamDim)
+	l.Size = UDim2.new(1, -40, 1, 0)
+	l.AutomaticSize = Enum.AutomaticSize.None
+	l.Parent = row
+	local track = new("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		Size = UDim2.fromOffset(28, 15),
+		BorderSizePixel = 0,
+		Parent = row,
+	}, { Ui.corner(8) })
+	local knob = new("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Size = UDim2.fromOffset(11, 11),
+		BorderSizePixel = 0,
+		Parent = track,
+	}, { Ui.corner(6) })
+	local value = on
+	local function set(v, instant)
+		value = v
+		local props = {
+			BackgroundColor3 = v and Theme.crimson2 or Theme.cream,
+			BackgroundTransparency = v and 0 or 0.86,
+		}
+		local kp = {
+			Position = UDim2.new(0, v and 15 or 2, 0.5, 0),
+			BackgroundColor3 = v and Theme.cream or Theme.creamDim,
+		}
+		if instant then
+			for k, x in props do
+				(track :: any)[k] = x
+			end
+			for k, x in kp do
+				(knob :: any)[k] = x
+			end
+		else
+			tween(track, props)
+			tween(knob, kp)
+		end
+	end
+	set(on, true)
+	row.Activated:Connect(function()
+		set(not value)
+		onChange(value)
+	end)
+	if hint then
+		Ui.hint(row, hint)
+	end
+	return row, set
+end
+
+-- pill of options, one lit
+function Ui.segmented(options, current, hint, onPick)
+	local frame = new("Frame", {
+		BackgroundColor3 = Theme.ink,
+		BackgroundTransparency = 0.45,
+		Size = UDim2.new(1, 0, 0, 26),
+	}, {
+		Ui.corner(7),
+		Ui.stroke(Theme.cream, 0.9),
+		Ui.padding(2, 2),
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	local btns = {}
+	local function set(v)
+		for opt, b in btns do
+			local on = opt == v
+			b.BackgroundTransparency = on and 0.88 or 1
+			b.TextColor3 = on and Theme.cream or Theme.creamDim
+			b.Line.Visible = on
+		end
+	end
+	for i, opt in options do
+		local b = new("TextButton", {
+			AutoButtonColor = false,
+			BackgroundColor3 = Theme.cream,
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1 / #options, -2 * (#options - 1) / #options, 1, 0),
+			Text = opt,
+			TextSize = 12,
+			FontFace = Theme.fontSemi,
+			TextColor3 = Theme.creamDim,
+			LayoutOrder = i,
+			Parent = frame,
+		}, {
+			Ui.corner(5),
+			new("Frame", {
+				Name = "Line",
+				AnchorPoint = Vector2.new(0.5, 1),
+				Position = UDim2.fromScale(0.5, 1),
+				Size = UDim2.new(1, -8, 0, 2),
+				BackgroundColor3 = Theme.crimson2,
+				BorderSizePixel = 0,
+				Visible = false,
+			}),
+		})
+		btns[opt] = b
+		b.Activated:Connect(function()
+			set(opt)
+			onPick(opt)
+		end)
+	end
+	set(current)
+	if hint then
+		Ui.hint(frame, hint)
+	end
+	return frame, set
 end
 
 local openMenu
@@ -159,16 +325,21 @@ function Ui.overlayFor(gui)
 	return w and w:FindFirstChild("Overlay") or Ui.overlay
 end
 
+-- options are strings, "-" is a divider
 function Ui.openMenu(anchor, options, onPick)
 	Ui.closeMenu()
 	local ov = Ui.overlayFor(anchor)
-	local rowH = 22
-	local h = math.min(#options * rowH, 220)
-	local w = math.max(anchor.AbsoluteSize.X, 130)
+	local rowH, divH = 24, 9
+	local total = 0
+	for _, opt in options do
+		total += opt == "-" and divH or rowH
+	end
+	local h = math.min(total + 8, 320)
+	local w = math.max(anchor.AbsoluteSize.X, 160)
 	local x = anchor.AbsolutePosition.X - ov.AbsolutePosition.X
-	local y = anchor.AbsolutePosition.Y - ov.AbsolutePosition.Y + anchor.AbsoluteSize.Y + 2
+	local y = anchor.AbsolutePosition.Y - ov.AbsolutePosition.Y + anchor.AbsoluteSize.Y + 3
 	if y + h > ov.AbsoluteSize.Y then
-		y = anchor.AbsolutePosition.Y - ov.AbsolutePosition.Y - h - 2
+		y = anchor.AbsolutePosition.Y - ov.AbsolutePosition.Y - h - 3
 	end
 	x = math.clamp(x, 0, math.max(ov.AbsoluteSize.X - w, 0))
 
@@ -182,32 +353,58 @@ function Ui.openMenu(anchor, options, onPick)
 	local list = new("ScrollingFrame", {
 		Position = UDim2.fromOffset(x, math.max(y, 0)),
 		Size = UDim2.fromOffset(w, h),
-		CanvasSize = UDim2.fromOffset(0, #options * rowH),
+		CanvasSize = UDim2.fromOffset(0, total + 8),
 		ScrollBarThickness = 3,
-		ScrollBarImageColor3 = Theme.crimson,
-		BackgroundColor3 = Theme.panel2,
+		ScrollBarImageColor3 = Theme.crimson2,
+		BackgroundColor3 = Theme.bg,
+		BackgroundTransparency = 0.06,
 		BorderSizePixel = 0,
 		ZIndex = 51,
 		Parent = blocker,
-	}, { Ui.corner(4), Ui.stroke(Theme.crimson, 0.4) })
+	}, {
+		Ui.corner(8),
+		Ui.stroke(Theme.crimson2, 0.45),
+		Ui.padding(4, 4),
+		new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	Ui.grain(list, 60)
 
 	for i, opt in options do
+		if opt == "-" then
+			new("Frame", {
+				BackgroundTransparency = 1,
+				Size = UDim2.new(1, 0, 0, divH),
+				LayoutOrder = i,
+				ZIndex = 52,
+				Parent = list,
+			}, {
+				new("Frame", {
+					BackgroundColor3 = Theme.cream,
+					BackgroundTransparency = 0.88,
+					BorderSizePixel = 0,
+					Position = UDim2.new(0, 6, 0.5, 0),
+					Size = UDim2.new(1, -12, 0, 1),
+					ZIndex = 52,
+				}),
+			})
+			continue
+		end
 		local row = new("TextButton", {
 			AutoButtonColor = false,
-			Position = UDim2.fromOffset(0, (i - 1) * rowH),
 			Size = UDim2.new(1, 0, 0, rowH),
-			BackgroundColor3 = Theme.crimson,
+			BackgroundColor3 = Theme.crimson2,
 			BackgroundTransparency = 1,
-			Text = "  " .. opt,
+			Text = opt,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextColor3 = Theme.cream,
 			TextSize = 12,
 			FontFace = Theme.font,
+			LayoutOrder = i,
 			ZIndex = 52,
 			Parent = list,
-		})
+		}, { Ui.corner(5), Ui.padding(8, 0) })
 		row.MouseEnter:Connect(function()
-			row.BackgroundTransparency = 0.3
+			row.BackgroundTransparency = 0.45
 		end)
 		row.MouseLeave:Connect(function()
 			row.BackgroundTransparency = 1
@@ -222,10 +419,10 @@ function Ui.openMenu(anchor, options, onPick)
 end
 
 function Ui.dropdown(options, current, hint, onPick, width)
-	local btn = Ui.button(current .. "  v", "ghost", hint, nil, width)
+	local btn = Ui.button(current .. "  ▾", "ghost", hint, nil, width)
 	btn.TextXAlignment = Enum.TextXAlignment.Left
 	local function set(v)
-		btn.Text = v .. "  v"
+		btn.Text = v .. "  ▾"
 	end
 	btn.Activated:Connect(function()
 		local opts = type(options) == "function" and options() or options
@@ -237,30 +434,111 @@ function Ui.dropdown(options, current, hint, onPick, width)
 	return btn, set
 end
 
-function Ui.section(title, parent, order)
-	local frame = new("Frame", {
-		BackgroundColor3 = Theme.panel,
-		BackgroundTransparency = Theme.glass,
+-- folding section, returns body, setSummary, outer
+function Ui.section(title, parent, order, startOpen)
+	local key = "fold_" .. title
+	local open = startOpen == true
+	if Ui.store then
+		local saved = Ui.store.get(key)
+		if saved ~= nil then
+			open = saved
+		end
+	end
+
+	local outer = new("Frame", {
+		BackgroundColor3 = Theme.ink,
+		BackgroundTransparency = 0.55,
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 		LayoutOrder = order or 0,
 		Parent = parent,
 	}, {
-		Ui.corner(5),
-		Ui.stroke(Theme.line, 0.3),
-		Ui.padding(8, 7),
+		Ui.corner(8),
+		new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	local stroke = Ui.stroke(Theme.cream, 0.9)
+	stroke.Parent = outer
+
+	local head = new("TextButton", {
+		AutoButtonColor = false,
+		BackgroundTransparency = 1,
+		Text = "",
+		Size = UDim2.new(1, 0, 0, 30),
+		LayoutOrder = 0,
+		Parent = outer,
+	}, { Ui.padding(10, 0) })
+	local chev = new("TextLabel", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(0, 12, 1, 0),
+		Text = "▸",
+		TextColor3 = Theme.crimson2,
+		TextSize = 11,
+		FontFace = Theme.fontBold,
+		Parent = head,
+	})
+	local name = Ui.label(title, 12, Theme.cream, true)
+	name.Position = UDim2.fromOffset(16, 0)
+	name.Parent = head
+	local summary = new("TextLabel", {
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromScale(1, 0),
+		Size = UDim2.new(0.6, 0, 1, 0),
+		Text = "",
+		TextColor3 = Theme.creamMute,
+		TextSize = 11,
+		FontFace = Theme.font,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = head,
+	})
+
+	local body = new("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		LayoutOrder = 1,
+		Parent = outer,
+	}, {
+		new("UIPadding", {
+			PaddingLeft = UDim.new(0, 10),
+			PaddingRight = UDim.new(0, 10),
+			PaddingBottom = UDim.new(0, 10),
+		}),
 		new("UIListLayout", { Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder }),
 	})
-	local head = Ui.label(string.upper(title), 10, Theme.redHint, true)
-	head.Size = UDim2.new(1, 0, 0, 12)
-	head.AutomaticSize = Enum.AutomaticSize.None
-	head.LayoutOrder = -1
-	head.Parent = frame
-	return frame
+
+	local function show()
+		body.Visible = open
+		chev.Text = open and "▾" or "▸"
+		stroke.Color = open and Theme.crimson2 or Theme.cream
+		stroke.Transparency = open and 0.6 or 0.9
+		outer.BackgroundTransparency = open and 0.62 or 0.55
+	end
+	show()
+	head.MouseEnter:Connect(function()
+		name.TextColor3 = Color3.new(1, 1, 1)
+	end)
+	head.MouseLeave:Connect(function()
+		name.TextColor3 = Theme.cream
+	end)
+	head.Activated:Connect(function()
+		open = not open
+		show()
+		if Ui.store then
+			Ui.store.set(key, open)
+		end
+	end)
+
+	local function setSummary(text)
+		summary.Text = text or ""
+	end
+	return body, setSummary, outer
 end
 
--- wrapping row of buttons inside a section
-function Ui.row(parent, order)
+-- wrapping two column grid of buttons
+function Ui.row(parent, order, cols)
+	cols = cols or 2
 	return new("Frame", {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(1, 0, 0, 0),
@@ -269,27 +547,47 @@ function Ui.row(parent, order)
 		Parent = parent,
 	}, {
 		new("UIGridLayout", {
-			CellSize = UDim2.new(0.5, -3, 0, 24),
+			CellSize = UDim2.new(1 / cols, -5 * (cols - 1) / cols, 0, 24),
 			CellPadding = UDim2.fromOffset(5, 5),
 			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
 	})
 end
 
+-- small grey caption inside a section
+function Ui.caption(parent, text, order)
+	local l = Ui.label(text, 11, Theme.creamMute)
+	l.Size = UDim2.new(1, 0, 0, 14)
+	l.AutomaticSize = Enum.AutomaticSize.None
+	l.TextTruncate = Enum.TextTruncate.AtEnd
+	l.LayoutOrder = order or 0
+	l.Parent = parent
+	return l
+end
+
 function Ui.textbox(placeholder, hint, onCommit, width)
 	local box = new("TextBox", {
-		BackgroundColor3 = Theme.panel2,
-		BackgroundTransparency = Theme.glass,
+		BackgroundColor3 = Theme.ink,
+		BackgroundTransparency = 0.4,
 		Size = UDim2.new(0, width or 60, 0, 24),
 		Text = "",
 		PlaceholderText = placeholder,
-		PlaceholderColor3 = Theme.creamDim,
+		PlaceholderColor3 = Theme.creamMute,
 		TextColor3 = Theme.cream,
 		TextSize = 12,
 		FontFace = Theme.font,
 		ClearTextOnFocus = false,
 		TextTruncate = Enum.TextTruncate.AtEnd,
-	}, { Ui.corner(4), Ui.stroke(Theme.line), Ui.padding(6, 0) })
+	}, { Ui.corner(6), Ui.stroke(Theme.cream, 0.9), Ui.padding(7, 0) })
+	local st = box:FindFirstChildWhichIsA("UIStroke")
+	box.Focused:Connect(function()
+		st.Color = Theme.crimson2
+		st.Transparency = 0.2
+	end)
+	box.FocusLost:Connect(function()
+		st.Color = Theme.cream
+		st.Transparency = 0.9
+	end)
 	if hint then
 		Ui.hint(box, hint)
 	end
@@ -305,11 +603,11 @@ end
 function Ui.field(parent, label, value, hint, onCommit, order)
 	local row = new("Frame", {
 		BackgroundTransparency = 1,
-		Size = UDim2.new(1, 0, 0, 22),
+		Size = UDim2.new(1, 0, 0, 24),
 		LayoutOrder = order or 0,
 		Parent = parent,
 	})
-	local l = Ui.label(label, 11, Theme.creamDim)
+	local l = Ui.label(label, 12, Theme.creamDim)
 	l.AutomaticSize = Enum.AutomaticSize.None
 	l.Size = UDim2.new(0.45, 0, 1, 0)
 	l.Parent = row
@@ -318,6 +616,26 @@ function Ui.field(parent, label, value, hint, onCommit, order)
 	box.Position = UDim2.fromScale(0.45, 0)
 	box.Size = UDim2.new(0.55, 0, 1, 0)
 	box.Parent = row
+	return box
+end
+
+-- x / y / z number box with a coloured letter
+function Ui.axisBox(letter, color, hint, onCommit)
+	local box = Ui.textbox("", hint, onCommit)
+	box.FontFace = Theme.mono
+	box.TextSize = 11
+	box.TextXAlignment = Enum.TextXAlignment.Left
+	box:FindFirstChildWhichIsA("UIPadding").PaddingLeft = UDim.new(0, 18)
+	new("TextLabel", {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(-12, 0),
+		Size = UDim2.new(0, 10, 1, 0),
+		Text = letter,
+		TextColor3 = color,
+		TextSize = 11,
+		FontFace = Theme.fontBold,
+		Parent = box,
+	})
 	return box
 end
 

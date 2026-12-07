@@ -5,7 +5,21 @@ free roblox studio animator plugin.
 ## install
 1. grab `KineticAnimator.rbxmx` (or run `python3 build.py` to rebuild it from `src/`)
 2. studio > Plugins tab > Plugins Folder, drop it in, restart studio
-3. two toolbar buttons: **Kinetic Animator** (timeline) and **Kinetic Tools** (tools panel). both are dockable
+3. two toolbar buttons: **Kinetic Animator** (main window) and **Kinetic Tools** (inspector)
+
+## layout
+- both are floating glass windows inside the viewport. drag the title bar to move, the side edges
+  to make it wider / narrower, the corner grip for height. they remember where you left them
+- main window: menu bar (File, Edit, Rig, Keys, Camera, Effects, View), rig picker, playback,
+  time + frame, speed, Export. timeline groups fold (Scene, Body, Props). zoom slider bottom right,
+  scroll the timeline to pan when zoomed
+- inspector: tabs (Pose, Keys, Feet, Props, FX, Cam). every section folds and shows a summary when
+  closed. the card on top shows what you've picked
+- View > Reset Window Layout if a window ends up somewhere weird
+
+## grain (optional)
+upload `assets/KineticGrain.png` (Asset Manager > Bulk Import), copy its id and paste it into
+`Theme.grain` in `src/Theme.luau` as `"rbxassetid://<id>"`, then rebuild
 
 ## features
 - spawn R6 / R15 / R7 / your avatar in one click

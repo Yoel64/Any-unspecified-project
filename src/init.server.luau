@@ -35,23 +35,34 @@ local toolsButton = toolbar:CreateButton("Kinetic Tools", "Open the tools panel"
 animButton.ClickableWhenViewportHidden = true
 toolsButton.ClickableWhenViewportHidden = true
 
+-- folds and tabs remember how you left them
+Ui.store = {
+	get = function(k)
+		return plugin:GetSetting("kin_" .. k)
+	end,
+	set = function(k, v)
+		plugin:SetSetting("kin_" .. k, v)
+	end,
+}
+
 -- floating windows in the viewport
-local animWin = Window.new(plugin, "KineticAnimator", "Kinetic Animator", {
-	minSize = Vector2.new(560, 160),
+local animWin = Window.new(plugin, "KineticAnimator", "KINETIC", {
+	accent = "ANIMATOR",
+	minSize = Vector2.new(640, 170),
 	size = function(vp)
-		return Vector2.new(math.min(900, vp.X - 40), 280)
+		return Vector2.new(math.min(980, vp.X - 60), 272)
 	end,
 	pos = function(vp, size)
-		return Vector2.new((vp.X - size.X) / 2, vp.Y - size.Y - 20)
+		return Vector2.new((vp.X - size.X) / 2, vp.Y - size.Y - 16)
 	end,
 })
-local toolsWin = Window.new(plugin, "KineticTools", "Kinetic Tools", {
-	minSize = Vector2.new(220, 200),
+local toolsWin = Window.new(plugin, "KineticTools", "INSPECTOR", {
+	minSize = Vector2.new(260, 220),
 	size = function(vp)
-		return Vector2.new(270, math.min(540, vp.Y - 340))
+		return Vector2.new(296, math.min(520, vp.Y - 330))
 	end,
 	pos = function(vp, size)
-		return Vector2.new(vp.X - size.X - 20, 20)
+		return Vector2.new(vp.X - size.X - 16, 16)
 	end,
 })
 local animWidget = animWin.gui
@@ -102,82 +113,273 @@ gizmo.rigRotation = function()
 end
 local onion = Onion.new()
 local timeline
-local refreshInspector, updateTransport
+local refreshInspector, updateTransport, syncTransform
 
-local function makeRoot(win)
+-- main window: toolbar, timeline, status bar
+local TOOL_H, STATUS_H = 36, 22
+local animRoot = animWin.body
+Ui.overlay = animWin.overlay
+
+local function hairline(parent, top)
 	return new("Frame", {
-		BackgroundColor3 = Theme.bg,
+		BackgroundColor3 = Theme.cream,
+		BackgroundTransparency = 0.91,
 		BorderSizePixel = 0,
-		Size = UDim2.fromScale(1, 1),
-		Parent = win.body,
+		Position = top and UDim2.new() or UDim2.new(0, 0, 1, -1),
+		Size = UDim2.new(1, 0, 0, 1),
+		Parent = parent,
 	})
 end
 
--- timeline window
-local animRoot = makeRoot(animWin)
-Ui.overlay = animWin.overlay
-
-local topBar = new("ScrollingFrame", {
+local toolBar = new("Frame", {
 	BackgroundColor3 = Theme.panel,
-	BackgroundTransparency = Theme.glass,
+	BackgroundTransparency = Theme.glassPanel,
 	BorderSizePixel = 0,
-	Size = UDim2.new(1, 0, 0, 34),
-	CanvasSize = UDim2.new(),
-	AutomaticCanvasSize = Enum.AutomaticSize.X,
-	ScrollingDirection = Enum.ScrollingDirection.X,
-	ScrollBarThickness = 2,
-	ScrollBarImageColor3 = Theme.crimson,
-	Parent = animRoot,
-}, { Ui.padding(8, 0), Ui.list(Enum.FillDirection.Horizontal, 5) })
-new("Frame", {
-	BackgroundColor3 = Theme.crimson,
-	BorderSizePixel = 0,
-	Position = UDim2.new(0, 0, 0, 34),
-	Size = UDim2.new(1, 0, 0, 1),
+	Size = UDim2.new(1, 0, 0, TOOL_H),
 	Parent = animRoot,
 })
+hairline(toolBar)
+local function toolGroup(anchor, x)
+	return new("Frame", {
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(anchor, 0),
+		Position = UDim2.new(anchor, x, 0, 0),
+		Size = UDim2.new(0, 0, 1, 0),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Parent = toolBar,
+	}, { Ui.list(Enum.FillDirection.Horizontal, 6) })
+end
+local leftGroup = toolGroup(0, 10)
+local midGroup = toolGroup(0.5, 0)
+local rightGroup = toolGroup(1, -10)
 
-local hintBar = new("TextLabel", {
-	BackgroundColor3 = Theme.panel,
-	BackgroundTransparency = Theme.glass,
+local statusBar = new("Frame", {
+	BackgroundColor3 = Theme.ink,
+	BackgroundTransparency = 0.45,
 	BorderSizePixel = 0,
-	Position = UDim2.new(0, 0, 1, -18),
-	Size = UDim2.new(1, 0, 0, 18),
+	Position = UDim2.new(0, 0, 1, -STATUS_H),
+	Size = UDim2.new(1, 0, 0, STATUS_H),
+	Parent = animRoot,
+})
+hairline(statusBar, true)
+local hintBar = new("TextLabel", {
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, -190, 1, 0),
 	Text = "",
-	TextColor3 = Theme.creamDim,
-	TextSize = 10,
+	TextColor3 = Theme.creamMute,
+	TextSize = 11,
 	FontFace = Theme.font,
 	TextXAlignment = Enum.TextXAlignment.Left,
 	TextTruncate = Enum.TextTruncate.AtEnd,
-	Parent = animRoot,
-}, { Ui.padding(8, 0) })
+	Parent = statusBar,
+}, { Ui.padding(10, 0) })
+
+-- zoom slider
+local zoomTrack = new("TextButton", {
+	AutoButtonColor = false,
+	Text = "",
+	BackgroundColor3 = Theme.cream,
+	BackgroundTransparency = 0.85,
+	AnchorPoint = Vector2.new(1, 0.5),
+	Position = UDim2.new(1, -24, 0.5, 0),
+	Size = UDim2.fromOffset(90, 4),
+	Parent = statusBar,
+}, { Ui.corner(2) })
+local zoomFill = new("Frame", {
+	BackgroundColor3 = Theme.crimson2,
+	BorderSizePixel = 0,
+	Size = UDim2.fromScale(0, 1),
+	Parent = zoomTrack,
+}, { Ui.corner(2) })
+local zoomKnob = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0, 0.5),
+	Size = UDim2.fromOffset(10, 10),
+	BackgroundColor3 = Theme.cream,
+	BorderSizePixel = 0,
+	Parent = zoomTrack,
+}, { Ui.corner(5), Ui.stroke(Theme.crimson2, 0, 2) })
+new("TextLabel", {
+	BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -122, 0, 0),
+	Size = UDim2.new(0, 40, 1, 0),
+	Text = "zoom",
+	TextColor3 = Theme.creamMute,
+	TextSize = 11,
+	FontFace = Theme.font,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	Parent = statusBar,
+})
+Ui.hint(zoomTrack, "zoom the timeline in, scroll over it to pan")
 
 local timelineHolder = new("Frame", {
 	BackgroundTransparency = 1,
-	Position = UDim2.fromOffset(0, 35),
-	Size = UDim2.new(1, 0, 1, -53),
+	Position = UDim2.fromOffset(0, TOOL_H),
+	Size = UDim2.new(1, 0, 1, -TOOL_H - STATUS_H),
 	Parent = animRoot,
-}, { Ui.padding(5, 5) })
-
--- tools window
-local toolsRoot = makeRoot(toolsWin)
-local inspector = new("ScrollingFrame", {
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Size = UDim2.fromScale(1, 1),
-	CanvasSize = UDim2.new(),
-	AutomaticCanvasSize = Enum.AutomaticSize.Y,
-	ScrollBarThickness = 3,
-	ScrollBarImageColor3 = Theme.crimson,
-	Parent = toolsRoot,
-}, {
-	Ui.padding(6, 6),
-	new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }),
 })
 
-local idleHint = "spawn a rig or select one in the world, then hit Use Selected"
+-- inspector: tabs, selected card, pages
+local toolsRoot = toolsWin.body
+local TABS = { "Pose", "Keys", "Feet", "Props", "FX", "Cam" }
+local TAB_H, CARD_H = 34, 62
+local tabBar = new("Frame", {
+	BackgroundColor3 = Theme.panel,
+	BackgroundTransparency = Theme.glassPanel,
+	BorderSizePixel = 0,
+	Size = UDim2.new(1, 0, 0, TAB_H),
+	Parent = toolsRoot,
+}, {
+	Ui.padding(5, 4),
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder }),
+})
+hairline(tabBar)
+local cardHolder = new("Frame", {
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(0, TAB_H),
+	Size = UDim2.new(1, 0, 0, CARD_H),
+	Parent = toolsRoot,
+}, { new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 4) }) })
+local pageHolder = new("Frame", {
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(0, TAB_H + CARD_H),
+	Size = UDim2.new(1, 0, 1, -TAB_H - CARD_H),
+	Parent = toolsRoot,
+})
+
+local pages, tabBtns = {}, {}
+local currentTab
+local function openTab(name)
+	currentTab = name
+	for n, page in pages do
+		local on = n == name
+		page.Visible = on
+		local b = tabBtns[n]
+		b.BackgroundTransparency = on and 0.62 or 1
+		b.TextColor3 = on and Theme.cream or Theme.creamMute
+		b.Line.Visible = on
+	end
+	Ui.store.set("tab", name)
+end
+for i, name in TABS do
+	pages[name] = new("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = Theme.crimson2,
+		Visible = false,
+		Parent = pageHolder,
+	}, {
+		new("UIPadding", {
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 8),
+			PaddingTop = UDim.new(0, 4),
+			PaddingBottom = UDim.new(0, 12),
+		}),
+		new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	local b = new("TextButton", {
+		AutoButtonColor = false,
+		BackgroundColor3 = Theme.crimson2,
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1 / #TABS, -3 * (#TABS - 1) / #TABS, 1, 0),
+		Text = name,
+		TextColor3 = Theme.creamMute,
+		TextSize = 12,
+		FontFace = Theme.fontSemi,
+		LayoutOrder = i,
+		Parent = tabBar,
+	}, {
+		Ui.corner(6),
+		Ui.gradient(Color3.new(1, 1, 1), Color3.fromRGB(120, 100, 100), 90),
+		new("Frame", {
+			Name = "Line",
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.fromScale(0.5, 1),
+			Size = UDim2.new(1, -10, 0, 2),
+			BackgroundColor3 = Theme.redHint,
+			BorderSizePixel = 0,
+			Visible = false,
+		}),
+	})
+	tabBtns[name] = b
+	b.MouseEnter:Connect(function()
+		if currentTab ~= name then
+			b.TextColor3 = Theme.cream
+		end
+	end)
+	b.MouseLeave:Connect(function()
+		if currentTab ~= name then
+			b.TextColor3 = Theme.creamMute
+		end
+	end)
+	b.Activated:Connect(function()
+		openTab(name)
+	end)
+end
+local savedTab = Ui.store.get("tab")
+openTab(table.find(TABS, savedTab or "") and savedTab or "Pose")
+
+-- what you've got picked, always on top
+local card = new("Frame", {
+	BackgroundColor3 = Theme.crimson2,
+	BackgroundTransparency = 0.78,
+	Size = UDim2.fromScale(1, 1),
+	Parent = cardHolder,
+}, {
+	Ui.corner(9),
+	Ui.stroke(Theme.crimson2, 0.45),
+	Ui.gradient(Color3.new(1, 1, 1), Color3.fromRGB(110, 90, 90), 120),
+})
+local cardIcon = new("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 9, 0.5, 0),
+	Size = UDim2.fromOffset(30, 30),
+	BackgroundColor3 = Theme.ink,
+	BackgroundTransparency = 0.35,
+	Parent = card,
+}, { Ui.corner(7) })
+local cardDiamond = new("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(10, 10),
+	Rotation = 45,
+	BackgroundColor3 = Theme.cream,
+	BorderSizePixel = 0,
+	Parent = cardIcon,
+}, { Ui.corner(2) })
+local cardTitle = new("TextLabel", {
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(48, 8),
+	Size = UDim2.new(1, -124, 0, 18),
+	Text = "",
+	TextColor3 = Theme.cream,
+	TextSize = 15,
+	FontFace = Theme.fontBold,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Parent = card,
+})
+local cardSub = new("TextLabel", {
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(48, 27),
+	Size = UDim2.new(1, -124, 0, 14),
+	Text = "",
+	TextColor3 = Theme.creamDim,
+	TextSize = 11,
+	FontFace = Theme.font,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Parent = card,
+})
+
+local idleHint = "drag a limb to pose it  ·  scrub the ruler  ·  right click a key to delete it"
 local function setHint(text)
-	hintBar.Text = text or idleHint
+	hintBar.Text = text or (state.rig and idleHint or "spawn a rig from the rig picker, or select one and pick Use Selected")
 end
 Ui.onHint = setHint
 setHint(nil)
@@ -189,6 +391,15 @@ local function flash(text)
 			setHint(nil)
 		end
 	end)
+end
+
+-- every menu item and shortcut points in here
+local actions = {}
+local function run(name)
+	local fn = actions[name]
+	if fn then
+		fn()
+	end
 end
 
 -- core
@@ -239,6 +450,9 @@ local function applyPose()
 		drawPlates(pose)
 	end
 	gizmo:refresh()
+	if syncTransform then
+		syncTransform()
+	end
 end
 
 -- which foot (if any) the selected joint belongs to
@@ -736,28 +950,8 @@ for _, w in { animWin, toolsWin } do
 	end)
 end
 
--- top bar
-local order = 0
-local function add(gui)
-	order += 1
-	gui.LayoutOrder = order
-	gui.Parent = topBar
-	return gui
-end
-local function spacer(w)
-	return add(new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(w, 1) }))
-end
-
-local logo = add(new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 34), AutomaticSize = Enum.AutomaticSize.X }, {
-	Ui.list(Enum.FillDirection.Horizontal, 3),
-}))
-Ui.label("KINETIC", 14, Theme.cream, true).Parent = logo
-local l2 = Ui.label("ANIMATOR", 14, Theme.crimson, true)
-l2.LayoutOrder = 1
-l2.Parent = logo
-spacer(6)
-
-add((Ui.dropdown(Rig.spawnKinds, "Spawn Rig", "spawn a fresh rig in front of the camera", function(kind)
+-- rig actions
+local function spawnRig(kind)
 	local ok, model = record("Spawn " .. kind, function()
 		return Rig.spawn(kind)
 	end)
@@ -767,9 +961,13 @@ add((Ui.dropdown(Rig.spawnKinds, "Spawn Rig", "spawn a fresh rig in front of the
 	else
 		flash("spawn failed, check output")
 	end
-end, 104)))
-
-add(Ui.button("Use Selected", "ghost", "animate the rig you have selected", function()
+end
+for _, kind in Rig.spawnKinds do
+	actions["Spawn " .. kind] = function()
+		spawnRig(kind)
+	end
+end
+actions["Use Selected"] = function()
 	local sel = Selection:Get()[1]
 	local model = sel and Rig.find(sel)
 	if model then
@@ -777,9 +975,8 @@ add(Ui.button("Use Selected", "ghost", "animate the rig you have selected", func
 	else
 		flash("that's not a rig. for normal parts use Make Animatable")
 	end
-end))
-
-add(Ui.button("Make Animatable", "ghost", "turns selected parts or a model into an animatable prop (plays in game natively)", function()
+end
+actions["Make Animatable"] = function()
 	local items = {}
 	for _, s in Selection:Get() do
 		if s:IsA("BasePart") or s:IsA("Model") then
@@ -802,42 +999,240 @@ add(Ui.button("Make Animatable", "ghost", "turns selected parts or a model into 
 		Selection:Set({ model })
 		loadRig(model)
 	end
-end))
+end
+local rigMenu = {}
+for _, kind in Rig.spawnKinds do
+	table.insert(rigMenu, "Spawn " .. kind)
+end
+table.insert(rigMenu, "-")
+table.insert(rigMenu, "Use Selected")
+table.insert(rigMenu, "Make Animatable")
 
-local rigLabel = add(Ui.label("no rig", 11, Theme.creamDim))
-spacer(10)
+-- menu bar in the title
+local menus = {
+	{ "File", { "Export", "-", "Reset Window Layout" } },
+	{ "Edit", { "Undo", "Redo", "-", "Copy Pose", "Paste Pose", "Mirror Flip", "Left > Right", "Right > Left" } },
+	{ "Rig", rigMenu },
+	{ "Keys", { "Key Joint", "Key All", "Delete Key", "Reset Joint", "-", "Previous Key", "Next Key" } },
+	{ "Camera", { "Key Camera", "Camera View" } },
+	{ "Effects", { "Add VFX", "Add SFX", "Add Marker", "Add Shake", "-", "Open Effects Tab" } },
+	{ "View", { "Inspector", "Onion Skin", "Foot Plates", "-", "Reset Window Layout" } },
+}
+for i, m in menus do
+	local b = new("TextButton", {
+		AutoButtonColor = false,
+		BackgroundColor3 = Theme.cream,
+		BackgroundTransparency = 1,
+		Size = UDim2.new(0, 0, 0, 20),
+		AutomaticSize = Enum.AutomaticSize.X,
+		Text = m[1],
+		TextColor3 = Theme.creamDim,
+		TextSize = 12,
+		FontFace = Theme.fontSemi,
+		LayoutOrder = i,
+		Parent = animWin.titleRow,
+	}, { Ui.corner(5), Ui.padding(7, 0) })
+	b.MouseEnter:Connect(function()
+		b.BackgroundTransparency = 0.9
+		b.TextColor3 = Theme.cream
+	end)
+	b.MouseLeave:Connect(function()
+		b.BackgroundTransparency = 1
+		b.TextColor3 = Theme.creamDim
+	end)
+	b.Activated:Connect(function()
+		Ui.openMenu(b, m[2], run)
+	end)
+end
+actions["Undo"] = function()
+	ChangeHistoryService:Undo()
+end
+actions["Redo"] = function()
+	ChangeHistoryService:Redo()
+end
+actions["Reset Window Layout"] = function()
+	animWin:reset()
+	toolsWin:reset()
+end
+actions["Inspector"] = function()
+	toolsWidget.Enabled = not toolsWidget.Enabled
+end
+actions["Open Effects Tab"] = function()
+	toolsWidget.Enabled = true
+	openTab("FX")
+end
 
-add(Ui.button("|<", "ghost", "jump to start", function()
+-- toolbar: rig picker
+local rigChip = Ui.button("", "ghost", "pick a rig: spawn one, use the selected rig, or make parts animatable")
+rigChip.RichText = true
+rigChip.Size = UDim2.fromOffset(0, 26)
+rigChip.Parent = leftGroup
+local rigDot = new("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 0, 0.5, 0),
+	Size = UDim2.fromOffset(7, 7),
+	BackgroundColor3 = Theme.creamMute,
+	BorderSizePixel = 0,
+	Parent = rigChip,
+}, { Ui.corner(4) })
+rigChip.Activated:Connect(function()
+	Ui.openMenu(rigChip, rigMenu, run)
+end)
+
+-- transport
+local transport = new("Frame", {
+	BackgroundColor3 = Theme.ink,
+	BackgroundTransparency = 0.45,
+	Size = UDim2.fromOffset(0, 26),
+	AutomaticSize = Enum.AutomaticSize.X,
+	LayoutOrder = 1,
+	Parent = midGroup,
+}, { Ui.corner(8), Ui.stroke(Theme.cream, 0.9), Ui.padding(3, 3), Ui.list(Enum.FillDirection.Horizontal, 2) })
+local function tbtn(text, hint, fn, order, w)
+	local b = new("TextButton", {
+		AutoButtonColor = false,
+		BackgroundColor3 = Theme.cream,
+		BackgroundTransparency = 1,
+		Size = UDim2.fromOffset(w or 26, 20),
+		Text = text,
+		TextColor3 = Theme.creamDim,
+		TextSize = 11,
+		FontFace = Theme.fontBold,
+		LayoutOrder = order,
+		Parent = transport,
+	}, { Ui.corner(5) })
+	b.MouseEnter:Connect(function()
+		if not b:GetAttribute("Hot") then
+			b.BackgroundTransparency = 0.9
+		end
+	end)
+	b.MouseLeave:Connect(function()
+		if not b:GetAttribute("Hot") then
+			b.BackgroundTransparency = 1
+		end
+	end)
+	Ui.hint(b, hint)
+	b.Activated:Connect(fn)
+	return b
+end
+
+local function keyTimes()
+	local ts = {}
+	local lists = {}
+	if state.selJoint and state.anim.tracks[state.selJoint] then
+		lists = { state.anim.tracks[state.selJoint] }
+	else
+		for _, list in state.anim.tracks do
+			table.insert(lists, list)
+		end
+		table.insert(lists, state.anim.events)
+	end
+	for _, list in lists do
+		for _, k in list do
+			table.insert(ts, k.t)
+		end
+	end
+	return ts
+end
+local function jumpKey(dir)
+	local best
+	for _, t in keyTimes() do
+		if dir > 0 and t > state.time + 1e-4 and (not best or t < best) then
+			best = t
+		elseif dir < 0 and t < state.time - 1e-4 and (not best or t > best) then
+			best = t
+		end
+	end
+	if best then
+		play(false)
+		setTime(best)
+	end
+end
+actions["Previous Key"] = function()
+	jumpKey(-1)
+end
+actions["Next Key"] = function()
+	jumpKey(1)
+end
+
+tbtn("|◀", "jump to the start", function()
 	play(false)
 	setTime(0)
-end, 28))
-local playBtn = add(Ui.button("Play", "primary", "play / pause", function()
+end, 1)
+tbtn("◀", "previous key (selected track, or any track)", actions["Previous Key"], 2)
+local playBtn = tbtn("▶", "play / pause", function()
 	play(not state.playing)
-end, 58))
-add(Ui.button("Stop", "ghost", "stop and go back to the start", function()
+end, 3, 36)
+playBtn:SetAttribute("Hot", true)
+playBtn.BackgroundColor3 = Theme.cream
+playBtn.BackgroundTransparency = 0
+playBtn.TextColor3 = Theme.crimson
+Ui.gradient(Color3.new(1, 1, 1), Color3.fromRGB(225, 205, 188)).Parent = playBtn
+tbtn("▶", "next key", actions["Next Key"], 4)
+tbtn("▶|", "jump to the end", function()
 	play(false)
-	setTime(0)
-end, 46))
-local timeLabel = add(Ui.label("0.00s", 11, Theme.cream, true))
-timeLabel.AutomaticSize = Enum.AutomaticSize.None
-timeLabel.Size = UDim2.fromOffset(46, 34)
-timeLabel.TextXAlignment = Enum.TextXAlignment.Center
+	setTime(state.anim.length)
+end, 5)
+local loopBtn = tbtn("↻", "loop the animation (also loops in game)", function()
+	if state.rig then
+		commit("Loop", function()
+			state.anim.loop = not state.anim.loop
+		end)
+	end
+end, 6)
+loopBtn:SetAttribute("Hot", true)
 
-local lengthBox = add(Ui.textbox("length", "animation length in seconds", function(text, box)
-	local n = tonumber(text)
+-- time readout
+local timeLabel = new("TextLabel", {
+	BackgroundTransparency = 1,
+	Size = UDim2.fromOffset(0, 26),
+	AutomaticSize = Enum.AutomaticSize.X,
+	Text = "00:00.00",
+	TextColor3 = Theme.cream,
+	TextSize = 16,
+	FontFace = Theme.mono,
+	LayoutOrder = 2,
+	Parent = midGroup,
+}, { new("UIPadding", { PaddingLeft = UDim.new(0, 4) }) })
+local lengthBox = Ui.textbox("2.00", "animation length in seconds, type to change", function(text, box)
+	local n = tonumber(text:match("[%d%.]+") or "")
 	if n and n > 0 and state.rig then
 		commit("Length", function()
 			state.anim.length = math.max(n, AnimData.lastKeyTime(state.anim), 1 / state.anim.fps)
 			state.time = math.min(state.time, state.anim.length)
 		end)
 	end
-	box.Text = string.format("%g", state.anim.length)
-end, 44))
+	box.Text = string.format("/ %.2f", state.anim.length)
+end, 58)
+lengthBox.FontFace = Theme.mono
+lengthBox.TextColor3 = Theme.creamMute
+lengthBox.TextSize = 11
+lengthBox.BackgroundTransparency = 1
+lengthBox:FindFirstChildWhichIsA("UIStroke").Transparency = 1
+lengthBox.LayoutOrder = 3
+lengthBox.Parent = midGroup
+lengthBox.Focused:Connect(function()
+	lengthBox.Text = string.format("%.2f", state.anim.length)
+end)
+local frameChip = new("TextLabel", {
+	BackgroundColor3 = Theme.crimson2,
+	BackgroundTransparency = 0.85,
+	Size = UDim2.fromOffset(0, 20),
+	AutomaticSize = Enum.AutomaticSize.X,
+	Text = "F 0",
+	TextColor3 = Theme.redHint,
+	TextSize = 11,
+	FontFace = Theme.mono,
+	LayoutOrder = 4,
+	Parent = midGroup,
+}, { Ui.corner(5), Ui.stroke(Theme.crimson2, 0.55), Ui.padding(7, 0) })
 
-add((Ui.dropdown({ "0.25x", "0.5x", "1x", "2x" }, "1x", "preview speed (doesn't change the export)", function(v)
+-- right side
+local speedDrop = Ui.dropdown({ "0.25x", "0.5x", "1x", "2x" }, "1x", "preview speed (doesn't change the export)", function(v)
 	state.speed = tonumber(v:sub(1, -2))
-end, 54)))
-spacer(6)
+end, 62)
+speedDrop.LayoutOrder = 1
+speedDrop.Parent = rightGroup
 
 -- export: body anim + data + vfx packed into ReplicatedStorage.KineticAnims
 local function encodeCamera()
@@ -950,80 +1345,179 @@ local function export()
 	plugin:SaveSelectedToRoblox()
 	flash("exported to ReplicatedStorage.KineticAnims." .. name .. "  |  paste the uploaded id into Anim ID in Tools")
 end
-add(Ui.button("Export", "accent", "packs the animation + camera + effects and opens the upload window", export))
+actions["Export"] = export
+local exportBtn = Ui.button("Export", "accent", "packs the animation + camera + effects and opens the upload window", export, 72)
+exportBtn.Size = UDim2.fromOffset(72, 26)
+exportBtn.LayoutOrder = 2
+exportBtn.Parent = rightGroup
 
+local shownRig
 updateTransport = function()
-	playBtn.Text = state.playing and "Pause" or "Play"
-	timeLabel.Text = string.format("%.2fs", state.time)
-	rigLabel.Text = state.rig and (state.rig.Name .. " [" .. tostring(state.rig:GetAttribute("KineticRig") or "Rig") .. "]") or "no rig"
+	playBtn.Text = state.playing and "II" or "▶"
+	local t = state.time
+	timeLabel.Text = string.format("%02d:%05.2f", math.floor(t / 60), t % 60)
+	frameChip.Text = "F " .. math.floor(t * state.anim.fps + 0.5)
 	if not lengthBox:IsFocused() then
-		lengthBox.Text = string.format("%g", state.anim.length)
+		lengthBox.Text = string.format("/ %.2f", state.anim.length)
+	end
+	local loopOn = state.rig ~= nil and state.anim.loop
+	loopBtn.BackgroundColor3 = Theme.crimson2
+	loopBtn.BackgroundTransparency = loopOn and 0.4 or 1
+	loopBtn.TextColor3 = loopOn and Theme.cream or Theme.creamMute
+	if shownRig ~= (state.rig or false) then
+		shownRig = state.rig or false
+		if state.rig then
+			rigChip.Text = string.format('   <b>%s</b>  <font color="#6F6660">%s ▾</font>', state.rig.Name, tostring(state.rig:GetAttribute("KineticRig") or "Rig"))
+			rigDot.BackgroundColor3 = Color3.fromRGB(79, 209, 139)
+			animWin.statusSlot.Text = state.rig.Name .. " · autosaved"
+		else
+			rigChip.Text = '   <b>No rig</b>  <font color="#6F6660">pick ▾</font>'
+			rigDot.BackgroundColor3 = Theme.creamMute
+			animWin.statusSlot.Text = ""
+		end
+		setHint(nil)
 	end
 end
 
--- tools panel
-local function infoLabel(parent, text, order2)
-	local l = Ui.label(text, 11, Theme.creamDim)
-	l.Size = UDim2.new(1, 0, 0, 14)
-	l.AutomaticSize = Enum.AutomaticSize.None
-	l.TextTruncate = Enum.TextTruncate.AtEnd
-	l.LayoutOrder = order2 or 0
-	l.Parent = parent
-	return l
-end
-
+-- inspector helpers
 local function needJoint()
 	local j = state.jointByName[state.selJoint]
 	if not j then
-		flash("pick a joint first (click a body part or a row)")
+		flash("pick a joint first (click a body part or a track)")
 	end
 	return j
 end
+local function needRig()
+	if not state.rig then
+		flash("load a rig first")
+	end
+	return state.rig ~= nil
+end
+local function cell(parent, widget)
+	widget.Size = UDim2.fromScale(1, 1)
+	widget.AutomaticSize = Enum.AutomaticSize.None
+	widget.Parent = parent
+	return widget
+end
+local function place(widget, parent, order)
+	widget.LayoutOrder = order
+	widget.Parent = parent
+	return widget
+end
 
--- joint
-local jointSec = Ui.section("Keys", inspector, 1)
-local jointName = infoLabel(jointSec, "nothing selected")
-jointName.TextColor3 = Theme.cream
-jointName.FontFace = Theme.fontBold
-local keyRow = Ui.row(jointSec, 1)
-Ui.button("Key Joint", "primary", "save the selected joint's pose at the playhead", function()
-	if needJoint() then
-		keyJoints("Key Joint", { state.selJoint })
+-- ============ POSE TAB ============
+
+-- transform
+local trBody, trSummary = Ui.section("Transform", pages.Pose, 1, true)
+local setModeSeg
+local function setMode(v)
+	state.ikOn = v == "IK"
+	gizmo:setMode(v == "Rotate" and "Rotate" or "Move")
+	setModeSeg(v)
+	trSummary(v)
+	if v == "IK" then
+		flash("IK: drag a hand or foot and the whole arm / leg follows")
 	end
-end).Parent = keyRow
-Ui.button("Key All", "ghost", "save every joint's pose at the playhead", function()
-	local names = {}
-	for _, j in state.joints do
-		table.insert(names, j.name)
+end
+local modeSeg
+modeSeg, setModeSeg = Ui.segmented({ "Rotate", "Move", "IK" }, "Rotate", "Rotate = rings, Move = arrows, IK = drag hands / feet and the limb follows", setMode)
+place(modeSeg, trBody, 1)
+trSummary("Rotate")
+
+local axisColors = { Color3.fromRGB(224, 86, 106), Color3.fromRGB(127, 209, 143), Color3.fromRGB(111, 168, 239) }
+local rotBoxes, posBoxes = {}, {}
+local function readBoxes()
+	local r, p = {}, {}
+	for i = 1, 3 do
+		r[i] = tonumber(rotBoxes[i].Text:match("-?[%d%.]+") or "") or 0
+		p[i] = tonumber(posBoxes[i].Text:match("-?[%d%.]+") or "") or 0
 	end
-	keyJoints("Key All", names)
-end).Parent = keyRow
-Ui.button("Delete Key", "ghost", "delete the selected key (or right click it)", function()
-	if state.selKey and state.selLane then
-		local lane, key = state.selLane, state.selKey
-		commit("Delete Key", function()
-			AnimData.removeKey(state.anim, lane, key)
-			state.selKey = nil
+	return r, p
+end
+local function commitBoxes()
+	local j = state.jointByName[state.selJoint]
+	if not j then
+		return
+	end
+	local r, p = readBoxes()
+	j.motor.Transform = CFrame.new(p[1], p[2], p[3]) * CFrame.fromEulerAnglesXYZ(math.rad(r[1]), math.rad(r[2]), math.rad(r[3]))
+	keyJoints("Edit Transform", { j.name })
+end
+local function axisRow(list, labelText, hint, order)
+	Ui.caption(trBody, labelText, order)
+	local row = new("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 24),
+		LayoutOrder = order + 1,
+		Parent = trBody,
+	}, { Ui.list(Enum.FillDirection.Horizontal, 5) })
+	for i, letter in { "X", "Y", "Z" } do
+		local box = Ui.axisBox(letter, axisColors[i], hint, function()
+			commitBoxes()
 		end)
-	else
-		flash("select a key first")
+		box.Size = UDim2.new(1 / 3, -4, 1, 0)
+		box.LayoutOrder = i
+		box.Parent = row
+		list[i] = box
 	end
-end).Parent = keyRow
-Ui.button("Reset Joint", "ghost", "put the selected joint back to rest and key it", function()
-	local j = needJoint()
-	if j then
-		j.motor.Transform = CFrame.identity
-		keyJoints("Reset Joint", { j.name })
+end
+axisRow(rotBoxes, "rotation  °", "type an angle and press enter to key it", 2)
+axisRow(posBoxes, "offset  studs", "type an offset and press enter to key it", 4)
+
+syncTransform = function()
+	local j = state.jointByName[state.selJoint]
+	for i = 1, 3 do
+		if rotBoxes[i]:IsFocused() or posBoxes[i]:IsFocused() then
+			return
+		end
 	end
-end).Parent = keyRow
+	if not j then
+		for i = 1, 3 do
+			rotBoxes[i].Text = "-"
+			posBoxes[i].Text = "-"
+		end
+		return
+	end
+	local cf = j.motor.Transform
+	local rx, ry, rz = cf:ToEulerAnglesXYZ()
+	local r = { rx, ry, rz }
+	local p = cf.Position
+	local pp = { p.X, p.Y, p.Z }
+	for i = 1, 3 do
+		rotBoxes[i].Text = string.format("%.1f", math.deg(r[i]))
+		posBoxes[i].Text = string.format("%.2f", pp[i])
+	end
+end
+
+local trRow = Ui.row(trBody, 6)
+cell(trRow, (Ui.dropdown({ "Snap Off", "Snap 5°", "Snap 15°", "Snap 45°" }, "Snap Off", "rotation snap", function(v)
+	gizmo.snap = tonumber(v:match("%d+") or "") or 0
+end)))
+cell(trRow, Ui.button("Reset Joint", "ghost", "put the selected joint back to rest and key it", function()
+	run("Reset Joint")
+end))
 
 -- easing
-local easeSec = Ui.section("Easing", inspector, 2)
-local easeInfo = infoLabel(easeSec, "default for new keys")
-local easeRow = Ui.row(easeSec, 1)
+local easeBody, easeSummary = Ui.section("Easing", pages.Pose, 2)
+local easeInfo = Ui.caption(easeBody, "default for new keys", 0)
+local easeGrid = new("Frame", {
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	LayoutOrder = 1,
+	Parent = easeBody,
+}, {
+	new("UIGridLayout", {
+		CellSize = UDim2.new(0.25, -4, 0, 44),
+		CellPadding = UDim2.fromOffset(5, 5),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+})
+local easeCards = {}
+local shownStyle, shownDir
 local function setEase(field, v)
 	local key = state.selKey
-	if key and state.selLane ~= "@events" then
+	if key and state.selLane ~= "@events" and key.style then
 		commit("Easing", function()
 			key[field] = v
 		end)
@@ -1033,68 +1527,102 @@ local function setEase(field, v)
 	else
 		state.defDir = v
 	end
+	refreshInspector()
 end
-local styleDrop, setStyleText = Ui.dropdown(Easing.styles, state.defStyle, "how the motion speeds up / slows down into the next key", function(v)
-	setEase("style", v)
-end)
-styleDrop.Parent = easeRow
-local dirDrop, setDirText = Ui.dropdown(Easing.directions, state.defDir, "which end of the motion the easing hits", function(v)
+local DOTS = 10
+for i, style in Easing.styles do
+	local c = new("TextButton", {
+		AutoButtonColor = false,
+		Text = "",
+		BackgroundColor3 = Theme.ink,
+		BackgroundTransparency = 0.45,
+		LayoutOrder = i,
+		Parent = easeGrid,
+	}, { Ui.corner(7), Ui.stroke(Theme.cream, 0.9) })
+	local plot = new("Frame", {
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 7),
+		Size = UDim2.fromOffset(30, 16),
+		Parent = c,
+	})
+	local dots = {}
+	for d = 1, DOTS do
+		dots[d] = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = UDim2.fromOffset(3, 3),
+			BorderSizePixel = 0,
+			Parent = plot,
+		}, { Ui.corner(2) })
+	end
+	local name = new("TextLabel", {
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 0, 1, -16),
+		Size = UDim2.new(1, 0, 0, 13),
+		Text = style == "Exponential" and "Expo" or style == "Circular" and "Circ" or style,
+		TextSize = 10,
+		FontFace = Theme.fontSemi,
+		Parent = c,
+	})
+	easeCards[style] = { card = c, dots = dots, name = name, stroke = c:FindFirstChildWhichIsA("UIStroke") }
+	Ui.hint(c, style .. " easing")
+	c.Activated:Connect(function()
+		setEase("style", style)
+	end)
+end
+local dirSeg, setDirSeg = Ui.segmented(Easing.directions, state.defDir, "which end of the motion the easing hits", function(v)
 	setEase("dir", v)
 end)
-dirDrop.Parent = easeRow
+place(dirSeg, easeBody, 2)
 
--- posing
-local poseSec = Ui.section("Posing", inspector, 3)
-local poseRow = Ui.row(poseSec, 1)
-local rotBtn, moveBtn, ikBtn
-local function setMode(mode)
-	gizmo:setMode(mode)
-	Ui.setActive(rotBtn, mode == "Rotate")
-	Ui.setActive(moveBtn, mode == "Move")
-end
-rotBtn = Ui.button("Rotate", "ghost", "rotate rings on the selected part", function()
-	setMode("Rotate")
-end)
-moveBtn = Ui.button("Move", "ghost", "move arrows on the selected part (with IK on, drags the whole limb)", function()
-	setMode("Move")
-end)
-ikBtn = Ui.button("IK", "ghost", "IK: drag a hand/foot with Move and the arm/leg follows", function()
-	state.ikOn = not state.ikOn
-	Ui.setActive(ikBtn, state.ikOn)
-	if state.ikOn then
-		setMode("Move")
+local function drawEase(style, dir)
+	if style == shownStyle and dir == shownDir then
+		return
 	end
-	flash(state.ikOn and "IK on: select a hand / foot / arm / leg and drag the arrows" or "IK off")
-end)
-rotBtn.Parent = poseRow
-moveBtn.Parent = poseRow
-ikBtn.Parent = poseRow
-Ui.dropdown({ "Snap Off", "5", "15", "45" }, "Snap Off", "rotation snap in degrees", function(v)
-	gizmo.snap = tonumber(v) or 0
-end).Parent = poseRow
-Ui.setActive(rotBtn, true)
+	shownStyle, shownDir = style, dir
+	for s, info in easeCards do
+		local on = s == style
+		info.card.BackgroundColor3 = on and Theme.crimson2 or Theme.ink
+		info.card.BackgroundTransparency = on and 0.72 or 0.45
+		info.stroke.Color = on and Theme.redHint or Theme.cream
+		info.stroke.Transparency = on and 0.15 or 0.9
+		info.name.TextColor3 = on and Theme.cream or Theme.creamMute
+		for d, dot in info.dots do
+			local a = (d - 1) / (DOTS - 1)
+			local y = s == "Constant" and (a >= 1 and 1 or 0) or Easing.alpha(s, dir, a)
+			dot.Position = UDim2.fromScale(a, 1 - math.clamp(y, -0.35, 1.35))
+			dot.BackgroundColor3 = on and Theme.cream or Theme.creamDim
+		end
+	end
+	setDirSeg(dir)
+	easeSummary(style .. " · " .. dir)
+end
 
-local dragRow = Ui.row(poseSec, 2)
-local spaceBtn, advBtn
-spaceBtn = Ui.button("Axes: Rig", "ghost", "arrows follow the character's directions (Rig) or the part's own tilt (Local)", function()
-	gizmo:setSpace(gizmo.space == "Rig" and "Local" or "Rig")
-	spaceBtn.Text = "Axes: " .. gizmo.space
-end)
-spaceBtn.Parent = dragRow
+-- dragging
+local dragBody, dragSummary = Ui.section("Dragging", pages.Pose, 3)
 local planeDrop
-advBtn = Ui.button("Advanced", "ghost", "lock hand dragging to a plane for precise diagonal moves", function()
-	state.advanced = not state.advanced
-	Ui.setActive(advBtn, state.advanced)
-	planeDrop.Visible = state.advanced
-end)
-advBtn.Parent = dragRow
-planeDrop = Ui.dropdown({ "Camera", "Ground", "Front", "Side" }, "Camera", "plane you drag on: Ground = forward/sideways, Front = up/sideways, Side = up/forward", function(v)
+place((Ui.segmented({ "Rig", "Local" }, "Rig", "arrows follow the character's directions (Rig) or the part's own tilt (Local)", function(v)
+	gizmo:setSpace(v)
+	dragSummary(v .. " axes" .. (state.advanced and " · plane " .. state.dragPlane or ""))
+end)), dragBody, 1)
+local advRow = (Ui.toggle("Advanced plane drag", false, "lock hand dragging to a plane for precise diagonal moves", function(v)
+	state.advanced = v
+	planeDrop.Visible = v
+	dragSummary(gizmo.space .. " axes" .. (v and " · plane " .. state.dragPlane or ""))
+end))
+place(advRow, dragBody, 2)
+planeDrop = Ui.dropdown({ "Camera", "Ground", "Front", "Side" }, "Camera", "Ground = forward/sideways, Front = up/sideways, Side = up/forward", function(v)
 	state.dragPlane = v
+	dragSummary(gizmo.space .. " axes · plane " .. v)
 end)
+planeDrop.Size = UDim2.new(1, 0, 0, 24)
+planeDrop.AutomaticSize = Enum.AutomaticSize.None
 planeDrop.Visible = false
-planeDrop.Parent = dragRow
+place(planeDrop, dragBody, 3)
+dragSummary("Rig axes")
 
-local mirrorRow = Ui.row(poseSec, 3)
+-- mirror + copy
+local mirBody = Ui.section("Mirror & Copy", pages.Pose, 4)
 local function doMirror(mode, label)
 	if not state.rig then
 		return
@@ -1107,7 +1635,7 @@ local function doMirror(mode, label)
 		end
 	end)
 end
-Ui.button("Copy Pose", "ghost", "copy the whole pose at the playhead", function()
+actions["Copy Pose"] = function()
 	if not state.rig then
 		return
 	end
@@ -1116,8 +1644,8 @@ Ui.button("Copy Pose", "ghost", "copy the whole pose at the playhead", function(
 		state.clipboard[j.name] = j.motor.Transform
 	end
 	flash("pose copied")
-end).Parent = mirrorRow
-Ui.button("Paste Pose", "ghost", "paste the copied pose as keys at the playhead", function()
+end
+actions["Paste Pose"] = function()
 	if not (state.rig and state.clipboard) then
 		flash("copy a pose first")
 		return
@@ -1129,22 +1657,184 @@ Ui.button("Paste Pose", "ghost", "paste the copied pose as keys at the playhead"
 			end
 		end
 	end)
-end).Parent = mirrorRow
-Ui.button("Mirror Flip", "ghost", "flip the whole pose left <-> right", function()
+end
+actions["Mirror Flip"] = function()
 	doMirror("Flip", "Mirror Flip")
-end).Parent = mirrorRow
-Ui.button("Left > Right", "ghost", "copy the left side onto the right side", function()
+end
+actions["Left > Right"] = function()
 	doMirror("LtoR", "Mirror L>R")
-end).Parent = mirrorRow
-Ui.button("Right > Left", "ghost", "copy the right side onto the left side", function()
+end
+actions["Right > Left"] = function()
 	doMirror("RtoL", "Mirror R>L")
-end).Parent = mirrorRow
+end
+local mirRow = Ui.row(mirBody, 1)
+cell(mirRow, Ui.button("Copy Pose", "ghost", "copy the whole pose at the playhead", actions["Copy Pose"]))
+cell(mirRow, Ui.button("Paste Pose", "ghost", "paste the copied pose as keys at the playhead", actions["Paste Pose"]))
+cell(mirRow, Ui.button("Flip Pose", "ghost", "flip the whole pose left <-> right", actions["Mirror Flip"]))
+cell(mirRow, Ui.button("Left > Right", "ghost", "copy the left side onto the right", actions["Left > Right"]))
+cell(mirRow, Ui.button("Right > Left", "ghost", "copy the right side onto the left", actions["Right > Left"]))
 
--- feet
-local feetSec = Ui.section("Feet", inspector, 4)
-infoLabel(feetSec, "click a plate to drag the foot. plates stop at the floor", 0)
-local feetRow = Ui.row(feetSec, 1)
-local groundBtn, platesBtn
+-- onion skin
+local onionBody, onionSummary = Ui.section("Onion Skin", pages.Pose, 5)
+local function rebuildOnion()
+	onion:build(state)
+	if state.rig then
+		onion:update(state)
+	end
+	onionSummary(onion.enabled and string.format("On · %d / %d", onion.before, onion.after) or "Off")
+end
+local onionRow, setOnionToggle = Ui.toggle("Show ghosts", onion.enabled, "ghost poses before and after the playhead", function(v)
+	onion.enabled = v
+	rebuildOnion()
+end)
+place(onionRow, onionBody, 1)
+actions["Onion Skin"] = function()
+	onion.enabled = not onion.enabled
+	setOnionToggle(onion.enabled)
+	rebuildOnion()
+end
+local onionGrid = Ui.row(onionBody, 2)
+cell(onionGrid, (Ui.dropdown({ "At Keys", "Every 0.05s", "Every 0.1s", "Every 0.2s", "Every 0.5s" }, "At Keys", "ghosts at keyframes, or every X seconds", function(v)
+	onion.step = v == "At Keys" and "Keys" or v:match("[%d%.]+")
+	rebuildOnion()
+end)))
+cell(onionGrid, (Ui.dropdown({ "Light", "Medium", "Strong" }, "Medium", "how visible the ghosts are", function(v)
+	onion.opacity = v == "Light" and 0.85 or v == "Medium" and 0.75 or 0.55
+	rebuildOnion()
+end)))
+cell(onionGrid, (Ui.dropdown({ "Before 0", "Before 1", "Before 2", "Before 3" }, "Before 2", "ghosts before the playhead", function(v)
+	onion.before = tonumber(v:match("%d"))
+	rebuildOnion()
+end)))
+cell(onionGrid, (Ui.dropdown({ "After 0", "After 1", "After 2", "After 3" }, "After 2", "ghosts after the playhead", function(v)
+	onion.after = tonumber(v:match("%d"))
+	rebuildOnion()
+end)))
+local customBox
+local function pickColor(v)
+	if v == "Custom" then
+		local r, g, b = (customBox.Text or ""):match("(%d+)%s*,%s*(%d+)%s*,%s*(%d+)")
+		if not r then
+			flash("type a colour like 255,80,80 in the box first")
+			return nil
+		end
+		return Color3.fromRGB(math.min(tonumber(r), 255), math.min(tonumber(g), 255), math.min(tonumber(b), 255))
+	end
+	return Onion.palette[v]
+end
+local colorOptions = table.clone(Onion.paletteNames)
+table.insert(colorOptions, "Custom")
+cell(onionGrid, (Ui.dropdown(colorOptions, "Crimson", "colour of ghosts before the playhead", function(v)
+	local c = pickColor(v)
+	if c then
+		onion.beforeColor = c
+		rebuildOnion()
+	end
+end)))
+cell(onionGrid, (Ui.dropdown(colorOptions, "Blue", "colour of ghosts after the playhead", function(v)
+	local c = pickColor(v)
+	if c then
+		onion.afterColor = c
+		rebuildOnion()
+	end
+end)))
+customBox = Ui.field(onionBody, "Custom colour", "", "r,g,b for the Custom option, like 255,80,80", nil, 3)
+onionSummary(onion.enabled and string.format("On · %d / %d", onion.before, onion.after) or "Off")
+
+-- ============ KEYS TAB ============
+
+local keysBody = Ui.section("Keys", pages.Keys, 1, true)
+actions["Key Joint"] = function()
+	if needJoint() then
+		keyJoints("Key Joint", { state.selJoint })
+	end
+end
+actions["Key All"] = function()
+	local names = {}
+	for _, j in state.joints do
+		table.insert(names, j.name)
+	end
+	keyJoints("Key All", names)
+end
+actions["Delete Key"] = function()
+	if state.selKey and state.selLane then
+		local lane, key = state.selLane, state.selKey
+		commit("Delete Key", function()
+			AnimData.removeKey(state.anim, lane, key)
+			state.selKey = nil
+		end)
+	else
+		flash("select a key first")
+	end
+end
+actions["Reset Joint"] = function()
+	local j = needJoint()
+	if j then
+		j.motor.Transform = CFrame.identity
+		keyJoints("Reset Joint", { j.name })
+	end
+end
+local keysRow = Ui.row(keysBody, 1)
+cell(keysRow, Ui.button("Key Joint", "primary", "save the selected joint's pose at the playhead", actions["Key Joint"]))
+cell(keysRow, Ui.button("Key All", "ghost", "save every joint's pose at the playhead", actions["Key All"]))
+cell(keysRow, Ui.button("Delete Key", "ghost", "delete the selected key (or right click it)", actions["Delete Key"]))
+cell(keysRow, Ui.button("Reset Joint", "ghost", "put the selected joint back to rest and key it", actions["Reset Joint"]))
+cell(keysRow, Ui.button("◀ Prev Key", "ghost", "jump to the previous key", actions["Previous Key"]))
+cell(keysRow, Ui.button("Next Key ▶", "ghost", "jump to the next key", actions["Next Key"]))
+
+local animBody, animSummary = Ui.section("Animation", pages.Keys, 2, true)
+local loopRow, setLoopToggle = Ui.toggle("Loop", state.anim.loop, "does the animation loop (in game too)", function(v)
+	if state.rig then
+		commit("Loop", function()
+			state.anim.loop = v
+		end)
+	end
+end)
+place(loopRow, animBody, 1)
+local prioRow = Ui.row(animBody, 2)
+local prioLabel = Ui.label("Priority", 12, Theme.creamDim)
+cell(prioRow, prioLabel)
+local prioDrop, setPrioText = Ui.dropdown({ "Core", "Idle", "Movement", "Action", "Action2", "Action3", "Action4" }, "Action", "animation priority in game", function(v)
+	if state.rig then
+		commit("Priority", function()
+			state.anim.priority = v
+		end)
+	end
+end)
+cell(prioRow, prioDrop)
+local lengthField = Ui.field(animBody, "Length (s)", "", "how long the animation is", function(text, box)
+	local n = tonumber(text)
+	if n and n > 0 and state.rig then
+		commit("Length", function()
+			state.anim.length = math.max(n, AnimData.lastKeyTime(state.anim), 1 / state.anim.fps)
+			state.time = math.min(state.time, state.anim.length)
+		end)
+	end
+	box.Text = string.format("%g", state.anim.length)
+end, 3)
+local idBox = Ui.field(animBody, "Anim ID", "", "paste the uploaded animation id so KineticPlayer can play it", function(text)
+	if not state.rig then
+		return
+	end
+	local id = text:match("%d+") or ""
+	commit("Anim ID", function()
+		state.anim.animId = id
+		local pkgs = ReplicatedStorage:FindFirstChild("KineticAnims")
+		local pkg = pkgs and pkgs:FindFirstChild(state.rig.Name .. "_Anim")
+		if pkg then
+			pkg:SetAttribute("AnimationId", id)
+		end
+	end)
+	if id ~= "" then
+		flash("anim id saved")
+	end
+end, 4)
+idBox.PlaceholderText = "paste after export"
+
+-- ============ FEET TAB ============
+
+local feetBody, feetSummary = Ui.section("Feet", pages.Feet, 1, true)
+Ui.caption(feetBody, "click a plate under a foot and drag it to move the leg", 0)
 local function togglePlant(side)
 	if not state.rig then
 		return
@@ -1181,51 +1871,54 @@ local function togglePlant(side)
 		flash(side .. " foot planted. move the body and it stays put")
 	end
 end
-Ui.button("Plant L", "primary", "plant / lift the left foot from the playhead on", function()
+local plantRow = Ui.row(feetBody, 1)
+cell(plantRow, Ui.button("Plant Left", "primary", "plant / lift the left foot from the playhead on", function()
 	togglePlant("L")
-end).Parent = feetRow
-Ui.button("Plant R", "primary", "plant / lift the right foot from the playhead on", function()
+end))
+cell(plantRow, Ui.button("Plant Right", "primary", "plant / lift the right foot from the playhead on", function()
 	togglePlant("R")
-end).Parent = feetRow
-groundBtn = Ui.button("Ground", "ghost", "feet can't go through the floor", function()
-	commit("Ground", function()
-		state.anim.ground = not state.anim.ground
-	end)
+end))
+local pinRow = Ui.toggle("Pin feet while posing", state.pinFeet, "feet stay where they are while you move / rotate the body", function(v)
+	state.pinFeet = v
 end)
-groundBtn.Parent = feetRow
-platesBtn = Ui.button("Plates", "ghost", "show the foot plates + floor", function()
-	state.showPlates = not state.showPlates
-	Ui.setActive(platesBtn, state.showPlates)
+place(pinRow, feetBody, 2)
+local groundRow, setGroundToggle = Ui.toggle("Ground (no clipping)", state.anim.ground == true, "feet can't go through the floor", function(v)
+	if state.rig then
+		commit("Ground", function()
+			state.anim.ground = v
+		end)
+	end
+end)
+place(groundRow, feetBody, 3)
+local platesRow, setPlatesToggle = Ui.toggle("Show plates", state.showPlates, "show the foot plates + floor", function(v)
+	state.showPlates = v
 	applyPose()
 end)
-platesBtn.Parent = feetRow
-Ui.setActive(platesBtn, true)
-local floorBox = Ui.textbox("floor", "floor height (studs from the root). blank = auto from the rest pose", function(text)
+place(platesRow, feetBody, 4)
+actions["Foot Plates"] = function()
+	state.showPlates = not state.showPlates
+	setPlatesToggle(state.showPlates)
+	applyPose()
+end
+local floorBox = Ui.field(feetBody, "Floor height", "", "studs from the root, blank = auto from the rest pose", function(text)
 	if not state.rig then
 		return
 	end
 	commit("Floor", function()
 		state.anim.floor = tonumber(text)
 	end)
-end)
-floorBox.Parent = feetRow
-local pinBtn
-pinBtn = Ui.button("Pin Feet", "ghost", "feet stay where they are while you move / rotate the body", function()
-	state.pinFeet = not state.pinFeet
-	Ui.setActive(pinBtn, state.pinFeet)
-end)
-pinBtn.Parent = feetRow
-Ui.setActive(pinBtn, true)
-local sinkBox = Ui.textbox("sink 0", "how far the foot sinks through its plate in studs (0 = sole sits on the plate)", function(text)
+end, 5)
+floorBox.PlaceholderText = "auto"
+local sinkBox = Ui.field(feetBody, "Sink into plate", "", "how far the foot sinks through its plate in studs (0 = sole sits on it)", function(text)
 	local n = tonumber(text)
 	if n and state.rig then
 		commit("Sink", function()
 			state.anim.sink = math.clamp(n, -2, 2)
 		end)
 	end
-end)
-sinkBox.Parent = feetRow
-Ui.button("Floor Here", "ghost", "set the floor to the lowest foot right now", function()
+end, 6)
+local floorRow = Ui.row(feetBody, 7, 1)
+cell(floorRow, Ui.button("Set Floor Here", "ghost", "set the floor to the lowest foot right now", function()
 	if not state.rig then
 		return
 	end
@@ -1242,272 +1935,22 @@ Ui.button("Floor Here", "ghost", "set the floor to the lowest foot right now", f
 			state.anim.floor = m
 		end)
 	end
-end).Parent = feetRow
+end))
 
--- onion skin
-local onionSec = Ui.section("Onion Skin", inspector, 6)
-local onionRow = Ui.row(onionSec, 1)
-local onionBtn
-local function rebuildOnion()
-	onion:build(state)
-	if state.rig then
-		onion:update(state)
-	end
-end
-onionBtn = Ui.button("Onion Skin", "ghost", "show ghost poses before and after the playhead", function()
-	onion.enabled = not onion.enabled
-	Ui.setActive(onionBtn, onion.enabled)
-	rebuildOnion()
-end)
-onionBtn.Parent = onionRow
-Ui.dropdown({ "Keys", "0.05", "0.1", "0.2", "0.5" }, "Keys", "ghosts at keyframes, or every X seconds", function(v)
-	onion.step = v
-	rebuildOnion()
-end).Parent = onionRow
-Ui.dropdown({ "Before 0", "Before 1", "Before 2", "Before 3" }, "Before 2", "how many ghosts before the playhead", function(v)
-	onion.before = tonumber(v:match("%d"))
-	rebuildOnion()
-end).Parent = onionRow
-Ui.dropdown({ "After 0", "After 1", "After 2", "After 3" }, "After 2", "how many ghosts after the playhead", function(v)
-	onion.after = tonumber(v:match("%d"))
-	rebuildOnion()
-end).Parent = onionRow
+-- ============ PROPS TAB ============
 
-local customBox
-local function pickColor(v)
-	if v == "Custom" then
-		local r, g, b = (customBox.Text or ""):match("(%d+)%s*,%s*(%d+)%s*,%s*(%d+)")
-		if not r then
-			flash("type a colour like 255,80,80 in the box first")
-			return nil
-		end
-		return Color3.fromRGB(math.min(tonumber(r), 255), math.min(tonumber(g), 255), math.min(tonumber(b), 255))
-	end
-	return Onion.palette[v]
-end
-local colorOptions = table.clone(Onion.paletteNames)
-table.insert(colorOptions, "Custom")
-Ui.dropdown(colorOptions, "Crimson", "colour of the ghosts before the playhead", function(v)
-	local c = pickColor(v)
-	if c then
-		onion.beforeColor = c
-		rebuildOnion()
-	end
-end).Parent = onionRow
-Ui.dropdown(colorOptions, "Blue", "colour of the ghosts after the playhead", function(v)
-	local c = pickColor(v)
-	if c then
-		onion.afterColor = c
-		rebuildOnion()
-	end
-end).Parent = onionRow
-customBox = Ui.textbox("r,g,b", "custom colour for the Custom option, like 255,80,80")
-customBox.Parent = onionRow
-Ui.dropdown({ "Light", "Medium", "Strong" }, "Medium", "how visible the ghosts are", function(v)
-	onion.opacity = v == "Light" and 0.85 or v == "Medium" and 0.75 or 0.55
-	rebuildOnion()
-end).Parent = onionRow
-
--- camera
-local camSec = Ui.section("Camera", inspector, 7)
-infoLabel(camSec, "line up the viewport, then Key Camera", 0)
-local camRow = Ui.row(camSec, 1)
-local camViewBtn
-Ui.button("Key Camera", "primary", "saves the current viewport camera (and FOV) at the playhead", function()
-	if not state.rig then
-		flash("load a rig first")
-		return
-	end
-	local cam = workspace.CurrentCamera
-	commit("Key Camera", function()
-		local k = AnimData.setKey(state.anim, "@camera", state.time, state.root.CFrame:ToObjectSpace(cam.CFrame), state.defStyle, state.defDir)
-		k.fov = cam.FieldOfView
-		state.selKey, state.selLane = k, "@camera"
-	end)
-end).Parent = camRow
-camViewBtn = Ui.button("Camera View", "ghost", "look through the animated camera while scrubbing / playing", function()
-	state.camView = not state.camView
-	Ui.setActive(camViewBtn, state.camView)
-	local cam = workspace.CurrentCamera
-	if state.camView then
-		state.savedCam = { cf = cam.CFrame, fov = cam.FieldOfView }
-		applyCamera()
-	elseif state.savedCam then
-		cam.CFrame = state.savedCam.cf
-		cam.FieldOfView = state.savedCam.fov
-	end
-end)
-camViewBtn.Parent = camRow
-
--- vfx
-local vfxSec = Ui.section("VFX", inspector, 8)
-infoLabel(vfxSec, "attaches to the selected joint (or root)", 0)
-local vfxRow = Ui.row(vfxSec, 1)
-Ui.dropdown(Effects.presetNames, state.vfxPreset, "built in effect to add", function(v)
-	state.vfxPreset = v
-end).Parent = vfxRow
-Ui.dropdown({ "0.2s", "0.5s", "1s", "2s", "4s" }, "0.5s", "how long looping effects stay on", function(v)
-	state.vfxDur = tonumber(v:sub(1, -2))
-end).Parent = vfxRow
-
-local function addVfxEvent(templateName)
-	commit("Add VFX", function()
-		local e = AnimData.addEvent(state.anim, {
-			t = state.time,
-			kind = "vfx",
-			name = templateName,
-			part = state.selJoint or state.root.Name,
-			dur = state.vfxDur,
-		})
-		state.selKey, state.selLane = e, "@events"
-		previewEvent(e)
-	end)
-end
-
-Ui.button("Add VFX", "primary", "adds the effect at the playhead", function()
-	if not state.rig then
-		flash("load a rig first")
-		return
-	end
-	local folder = vfxFolder(true)
-	if not folder:FindFirstChild(state.vfxPreset) then
-		local ok = record("VFX Template", function()
-			Effects.buildPreset(state.vfxPreset).Parent = folder
-		end)
-		if not ok then
-			return
-		end
-	end
-	addVfxEvent(state.vfxPreset)
-end).Parent = vfxRow
-Ui.button("Preview", "ghost", "replays the selected effect / sound", function()
-	if state.selKey and state.selLane == "@events" then
-		previewEvent(state.selKey)
-	else
-		flash("select a VFX / SFX key first")
-	end
-end).Parent = vfxRow
-Ui.textbox("store id", "paste a free Creator Store VFX model id, then press enter", function(text, box)
-	local id = text:match("%d+")
-	if not id or text == "" or not state.rig then
-		return
-	end
-	local att, err = Effects.fromStore(id)
-	if not att then
-		flash(err)
-		return
-	end
-	local folder = vfxFolder(true)
-	local existing = folder:FindFirstChild(att.Name)
-	record("Store VFX", function()
-		if existing then
-			existing:Destroy()
-		end
-		att.Parent = folder
-	end)
-	box.Text = ""
-	addVfxEvent(att.Name)
-end).Parent = vfxRow
-Ui.textbox("texture id", "retexture the selected effect (use your uploaded Kenney CC0 textures)", function(text, box)
-	local id = text:match("%d+")
-	local e = state.selKey
-	if not (id and e and state.selLane == "@events" and e.kind == "vfx") then
-		if text ~= "" then
-			flash("select a VFX key first")
-		end
-		return
-	end
-	local template = vfxFolder(false) and vfxFolder(false):FindFirstChild(e.name)
-	if template then
-		record("Retexture", function()
-			for _, pe in template:GetDescendants() do
-				if pe:IsA("ParticleEmitter") then
-					pe.Texture = "rbxassetid://" .. id
-				end
-			end
-		end)
-		box.Text = ""
-		previewEvent(e)
-	end
-end).Parent = vfxRow
-
--- sfx
-local sfxSec = Ui.section("SFX", inspector, 9)
-local sfxRow = Ui.row(sfxSec, 1)
-Ui.dropdown(Effects.soundNames, state.sfxName, "built in sound to add", function(v)
-	state.sfxName = v
-	Effects.playSound({ id = Effects.soundId(v), vol = state.sfxVol })
-end).Parent = sfxRow
-Ui.dropdown({ "Vol 0.25", "Vol 0.5", "Vol 1", "Vol 2" }, "Vol 0.5", "sound volume", function(v)
-	state.sfxVol = tonumber(v:match("[%d%.]+"))
-end).Parent = sfxRow
-Ui.textbox("sound id", "optional: any audio id (must be public / roblox licensed to play in game)", function(text)
-	state.sfxCustom = text:match("%d+") or ""
-	if state.sfxCustom ~= "" then
-		Effects.playSound({ id = "rbxassetid://" .. state.sfxCustom, vol = state.sfxVol })
-	end
-end).Parent = sfxRow
-Ui.button("Add SFX", "primary", "adds the sound at the playhead (custom id wins if set)", function()
-	if not state.rig then
-		flash("load a rig first")
-		return
-	end
-	local custom = state.sfxCustom ~= ""
-	commit("Add SFX", function()
-		local e = AnimData.addEvent(state.anim, {
-			t = state.time,
-			kind = "sfx",
-			name = custom and ("Sound " .. state.sfxCustom) or state.sfxName,
-			id = custom and ("rbxassetid://" .. state.sfxCustom) or Effects.soundId(state.sfxName),
-			vol = state.sfxVol,
-			part = state.selJoint or state.root.Name,
-		})
-		state.selKey, state.selLane = e, "@events"
-		previewEvent(e)
-	end)
-end).Parent = sfxRow
-Ui.button("Add Selected Sound", "accent", "select any Sound (drag one from the Toolbox into the game) and click this", function()
-	local sound = Selection:Get()[1]
-	if not (sound and sound:IsA("Sound")) then
-		flash("select a Sound first (drag one in from the Toolbox, then click it)")
-		return
-	end
-	if not state.rig then
-		flash("load a rig first")
-		return
-	end
-	commit("Add Sound", function()
-		local e = AnimData.addEvent(state.anim, {
-			t = state.time,
-			kind = "sfx",
-			name = sound.Name,
-			id = sound.SoundId,
-			vol = sound.Volume,
-			pitch = sound.PlaybackSpeed,
-			start = sound.TimePosition,
-			loop = sound.Looped,
-			part = state.selJoint or state.root.Name,
-		})
-		state.selKey, state.selLane = e, "@events"
-		previewEvent(e)
-	end)
-end).Parent = sfxRow
-
--- props
-local propSec = Ui.section("Props & Tools", inspector, 5)
-infoLabel(propSec, "tools / models that move with the animation", 0)
-local propRow = Ui.row(propSec, 1)
+local propBody = Ui.section("Props & Tools", pages.Props, 1, true)
+Ui.caption(propBody, "tools and models that move with the animation", 0)
 local function selectedProp()
 	local name = state.selJoint
 	if name and state.anim.props[name] then
 		return name
 	end
-	flash("select a prop first (click it or its row)")
+	flash("select a prop first (click it or its track)")
 	return nil
 end
 local function addProp(source)
-	if not state.rig then
-		flash("load a rig first")
+	if not needRig() then
 		return
 	end
 	local target = Props.partFor(state, state.attachTarget)
@@ -1529,10 +1972,13 @@ local function addProp(source)
 		flash(tostring(err))
 	end
 end
-Ui.dropdown(Props.targets, state.attachTarget, "where new props / Attach Here stick to", function(v)
+local stickRow = Ui.row(propBody, 1)
+cell(stickRow, Ui.label("Sticks to", 12, Theme.creamDim))
+cell(stickRow, (Ui.dropdown(Props.targets, state.attachTarget, "where new props and Attach Here stick to", function(v)
 	state.attachTarget = v
-end).Parent = propRow
-Ui.dropdown(function()
+end)))
+local addRow = Ui.row(propBody, 2)
+cell(addRow, (Ui.dropdown(function()
 	local names = {}
 	for _, t in StarterPack:GetChildren() do
 		if t:IsA("Tool") then
@@ -1548,8 +1994,8 @@ end, "StarterPack", "add a tool from StarterPack, held like it is in game", func
 	if tool and tool:IsA("Tool") then
 		addProp(tool)
 	end
-end).Parent = propRow
-Ui.button("Add Selected", "primary", "add the selected tool / model / part from anywhere as a prop", function()
+end)))
+cell(addRow, Ui.button("Add Selected", "primary", "add the selected tool / model / part as a prop", function()
 	local sel = Selection:Get()[1]
 	if not (sel and (sel:IsA("Tool") or sel:IsA("Model") or sel:IsA("BasePart"))) then
 		flash("select a tool, model or part first")
@@ -1560,8 +2006,31 @@ Ui.button("Add Selected", "primary", "add the selected tool / model / part from 
 		return
 	end
 	addProp(sel)
-end).Parent = propRow
-Ui.button("Remove Prop", "ghost", "delete the selected prop from the animation", function()
+end))
+cell(addRow, Ui.button("Attach Here", "ghost", "from the playhead on, the prop sticks to the part above", function()
+	local name = selectedProp()
+	local target = name and Props.partFor(state, state.attachTarget)
+	if name and not target then
+		flash("pick a part in Sticks to first")
+		return
+	end
+	if name then
+		commit("Attach", function()
+			AnimData.addEvent(state.anim, { t = state.time, kind = "attach", prop = name, to = target, name = "attach " .. name })
+		end)
+	end
+end))
+cell(addRow, Ui.button("Detach Here", "ghost", "from the playhead on, the prop is free (key it to throw it)", function()
+	local name = selectedProp()
+	if name then
+		local pose = Props.poseAt(state, state.time)
+		commit("Detach", function()
+			AnimData.setKey(state.anim, name, state.time, pose[name], state.defStyle, state.defDir)
+			AnimData.addEvent(state.anim, { t = state.time, kind = "attach", prop = name, to = "", name = "detach " .. name })
+		end)
+	end
+end))
+cell(addRow, Ui.button("Remove Prop", "ghost", "delete the selected prop from the animation", function()
 	local name = selectedProp()
 	if name then
 		commit("Remove Prop", function()
@@ -1572,35 +2041,14 @@ Ui.button("Remove Prop", "ghost", "delete the selected prop from the animation",
 		end)
 		onion:build(state)
 	end
-end).Parent = propRow
-Ui.button("Attach Here", "ghost", "from the playhead on, the prop sticks to the Attach To part", function()
-	local name = selectedProp()
-	local target = name and Props.partFor(state, state.attachTarget)
-	if name and not target then
-		flash("pick a part in the attach dropdown first")
-		return
-	end
-	if name then
-		commit("Attach", function()
-			AnimData.addEvent(state.anim, { t = state.time, kind = "attach", prop = name, to = target, name = "attach " .. name })
-		end)
-	end
-end).Parent = propRow
-Ui.button("Detach Here", "ghost", "from the playhead on, the prop is free (key it to throw it)", function()
-	local name = selectedProp()
-	if name then
-		local pose = Props.poseAt(state, state.time)
-		commit("Detach", function()
-			AnimData.setKey(state.anim, name, state.time, pose[name], state.defStyle, state.defDir)
-			AnimData.addEvent(state.anim, { t = state.time, kind = "attach", prop = name, to = "", name = "detach " .. name })
-		end)
-	end
-end).Parent = propRow
-local lookScale = Ui.textbox("scale 1", "prop scale for Key Look (1 = normal)")
-local lookTrans = Ui.textbox("fade 0", "prop transparency for Key Look (0 = solid, 1 = invisible)")
-lookScale.Parent = propRow
-lookTrans.Parent = propRow
-Ui.button("Key Look", "ghost", "key the prop's scale + transparency at the playhead (great for 3d vfx)", function()
+end))
+
+local lookBody = Ui.section("Prop Look", pages.Props, 2)
+Ui.caption(lookBody, "scale + fade keys, great for 3d vfx props", 0)
+local lookScale = Ui.field(lookBody, "Scale", "1", "prop scale for Key Look (1 = normal)", nil, 1)
+local lookTrans = Ui.field(lookBody, "Fade", "0", "prop transparency for Key Look (0 = solid, 1 = invisible)", nil, 2)
+local lookRow = Ui.row(lookBody, 3, 1)
+cell(lookRow, Ui.button("Key Look", "primary", "key the prop's scale + transparency at the playhead", function()
 	local name = selectedProp()
 	if not name then
 		return
@@ -1625,16 +2073,172 @@ Ui.button("Key Look", "ghost", "key the prop's scale + transparency at the playh
 		end
 		state.selKey, state.selLane = key, "@vis:" .. name
 	end)
-end).Parent = propRow
+end))
 
--- markers + shake
-local evSec = Ui.section("Markers & Shake", inspector, 10)
-infoLabel(evSec, "markers call your game code on that frame", 0)
-local evRow = Ui.row(evSec, 1)
-local markerBox = Ui.textbox("Hit", "marker name your scripts listen for (onMarker)")
-markerBox.Parent = evRow
-Ui.button("Add Marker", "primary", "adds a named marker at the playhead", function()
-	if not state.rig then
+-- ============ FX TAB ============
+
+local function vfxEventAdd(templateName)
+	commit("Add VFX", function()
+		local e = AnimData.addEvent(state.anim, {
+			t = state.time,
+			kind = "vfx",
+			name = templateName,
+			part = state.selJoint or state.root.Name,
+			dur = state.vfxDur,
+		})
+		state.selKey, state.selLane = e, "@events"
+		previewEvent(e)
+	end)
+end
+actions["Add VFX"] = function()
+	if not needRig() then
+		return
+	end
+	local folder = vfxFolder(true)
+	if not folder:FindFirstChild(state.vfxPreset) then
+		local ok = record("VFX Template", function()
+			Effects.buildPreset(state.vfxPreset).Parent = folder
+		end)
+		if not ok then
+			return
+		end
+	end
+	vfxEventAdd(state.vfxPreset)
+end
+local vfxBody, vfxSummary = Ui.section("VFX", pages.FX, 1, true)
+Ui.caption(vfxBody, "plays on the selected joint (or the root)", 0)
+local vfxRow = Ui.row(vfxBody, 1)
+cell(vfxRow, (Ui.dropdown(Effects.presetNames, state.vfxPreset, "built in effect to add", function(v)
+	state.vfxPreset = v
+	vfxSummary(v)
+end)))
+cell(vfxRow, (Ui.dropdown({ "0.2s", "0.5s", "1s", "2s", "4s" }, "0.5s", "how long looping effects stay on", function(v)
+	state.vfxDur = tonumber(v:sub(1, -2))
+end)))
+cell(vfxRow, Ui.button("Add VFX", "primary", "adds the effect at the playhead", actions["Add VFX"]))
+cell(vfxRow, Ui.button("Preview", "ghost", "replays the selected effect / sound", function()
+	if state.selKey and state.selLane == "@events" then
+		previewEvent(state.selKey)
+	else
+		flash("select a VFX / SFX key first")
+	end
+end))
+local storeBox = Ui.field(vfxBody, "Creator Store id", "", "paste a free Creator Store VFX model id and press enter", function(text, box)
+	local id = text:match("%d+")
+	if not id or text == "" or not state.rig then
+		return
+	end
+	local att, err = Effects.fromStore(id)
+	if not att then
+		flash(err)
+		return
+	end
+	local folder = vfxFolder(true)
+	local existing = folder:FindFirstChild(att.Name)
+	record("Store VFX", function()
+		if existing then
+			existing:Destroy()
+		end
+		att.Parent = folder
+	end)
+	box.Text = ""
+	vfxEventAdd(att.Name)
+end, 2)
+storeBox.PlaceholderText = "model id"
+local texBox = Ui.field(vfxBody, "Retexture", "", "retexture the selected effect with a texture id", function(text, box)
+	local id = text:match("%d+")
+	local e = state.selKey
+	if not (id and e and state.selLane == "@events" and e.kind == "vfx") then
+		if text ~= "" then
+			flash("select a VFX key first")
+		end
+		return
+	end
+	local folder = vfxFolder(false)
+	local template = folder and folder:FindFirstChild(e.name)
+	if template then
+		record("Retexture", function()
+			for _, pe in template:GetDescendants() do
+				if pe:IsA("ParticleEmitter") then
+					pe.Texture = "rbxassetid://" .. id
+				end
+			end
+		end)
+		box.Text = ""
+		previewEvent(e)
+	end
+end, 3)
+texBox.PlaceholderText = "texture id"
+vfxSummary(state.vfxPreset)
+
+actions["Add SFX"] = function()
+	if not needRig() then
+		return
+	end
+	local custom = state.sfxCustom ~= ""
+	commit("Add SFX", function()
+		local e = AnimData.addEvent(state.anim, {
+			t = state.time,
+			kind = "sfx",
+			name = custom and ("Sound " .. state.sfxCustom) or state.sfxName,
+			id = custom and ("rbxassetid://" .. state.sfxCustom) or Effects.soundId(state.sfxName),
+			vol = state.sfxVol,
+			part = state.selJoint or state.root.Name,
+		})
+		state.selKey, state.selLane = e, "@events"
+		previewEvent(e)
+	end)
+end
+local sfxBody, sfxSummary = Ui.section("Sound", pages.FX, 2)
+local sfxRow = Ui.row(sfxBody, 1)
+cell(sfxRow, (Ui.dropdown(Effects.soundNames, state.sfxName, "built in sound to add", function(v)
+	state.sfxName = v
+	sfxSummary(v)
+	Effects.playSound({ id = Effects.soundId(v), vol = state.sfxVol })
+end)))
+cell(sfxRow, (Ui.dropdown({ "Vol 0.25", "Vol 0.5", "Vol 1", "Vol 2" }, "Vol 0.5", "sound volume", function(v)
+	state.sfxVol = tonumber(v:match("[%d%.]+"))
+end)))
+cell(sfxRow, Ui.button("Add Sound", "primary", "adds the sound at the playhead (custom id wins if set)", actions["Add SFX"]))
+cell(sfxRow, Ui.button("Add Selected", "accent", "select any Sound (drag one in from the Toolbox) and click this", function()
+	local sound = Selection:Get()[1]
+	if not (sound and sound:IsA("Sound")) then
+		flash("select a Sound first (drag one in from the Toolbox, then click it)")
+		return
+	end
+	if not needRig() then
+		return
+	end
+	commit("Add Sound", function()
+		local e = AnimData.addEvent(state.anim, {
+			t = state.time,
+			kind = "sfx",
+			name = sound.Name,
+			id = sound.SoundId,
+			vol = sound.Volume,
+			pitch = sound.PlaybackSpeed,
+			start = sound.TimePosition,
+			loop = sound.Looped,
+			part = state.selJoint or state.root.Name,
+		})
+		state.selKey, state.selLane = e, "@events"
+		previewEvent(e)
+	end)
+end))
+local sfxIdBox = Ui.field(sfxBody, "Custom sound id", "", "any audio id (must be public / roblox licensed to play in game)", function(text)
+	state.sfxCustom = text:match("%d+") or ""
+	if state.sfxCustom ~= "" then
+		Effects.playSound({ id = "rbxassetid://" .. state.sfxCustom, vol = state.sfxVol })
+	end
+end, 2)
+sfxIdBox.PlaceholderText = "optional"
+sfxSummary(state.sfxName)
+
+local evBody = Ui.section("Markers & Shake", pages.FX, 3)
+Ui.caption(evBody, "markers call your game code on that frame", 0)
+local markerBox = Ui.field(evBody, "Marker name", "Hit", "the name your scripts listen for (onMarker)", nil, 1)
+actions["Add Marker"] = function()
+	if not needRig() then
 		return
 	end
 	local name = markerBox.Text ~= "" and markerBox.Text or "Hit"
@@ -1642,12 +2246,9 @@ Ui.button("Add Marker", "primary", "adds a named marker at the playhead", functi
 		state.selKey = AnimData.addEvent(state.anim, { t = state.time, kind = "marker", name = name })
 		state.selLane = "@events"
 	end)
-end).Parent = evRow
-Ui.dropdown({ "Light", "Medium", "Heavy" }, "Medium", "camera shake strength", function(v)
-	state.shakeStrength = v == "Light" and 0.5 or v == "Medium" and 1 or 2
-end).Parent = evRow
-Ui.button("Add Shake", "primary", "camera shake at the playhead (players see it in game)", function()
-	if not state.rig then
+end
+actions["Add Shake"] = function()
+	if not needRig() then
 		return
 	end
 	commit("Add Shake", function()
@@ -1655,17 +2256,16 @@ Ui.button("Add Shake", "primary", "camera shake at the playhead (players see it 
 		state.selKey, state.selLane = e, "@events"
 		previewEvent(e)
 	end)
-end).Parent = evRow
+end
+local evRow = Ui.row(evBody, 2)
+cell(evRow, Ui.button("Add Marker", "primary", "adds a named marker at the playhead", actions["Add Marker"]))
+cell(evRow, (Ui.dropdown({ "Light", "Medium", "Heavy" }, "Medium", "camera shake strength", function(v)
+	state.shakeStrength = v == "Light" and 0.5 or v == "Medium" and 1 or 2
+end)))
+cell(evRow, Ui.button("Add Shake", "primary", "camera shake at the playhead (players see it in game)", actions["Add Shake"]))
 
 -- editor for whatever event key is selected
-local selSec = Ui.section("Selected Event", inspector, 11)
-local selBody = new("Frame", {
-	BackgroundTransparency = 1,
-	Size = UDim2.new(1, 0, 0, 0),
-	AutomaticSize = Enum.AutomaticSize.Y,
-	LayoutOrder = 1,
-	Parent = selSec,
-}, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
+local selBody, selSummary, selOuter = Ui.section("Selected Event", pages.FX, 0, true)
 local shownEvent
 
 local function numField(e, key, label, default, hint, order, lo, hi)
@@ -1709,12 +2309,12 @@ local function showEvent()
 			c:Destroy()
 		end
 	end
-	selSec.Visible = e ~= nil
+	selOuter.Visible = e ~= nil
 	if not e then
 		return
 	end
-	local title = infoLabel(selBody, string.format("%s  |  %s  |  %.2fs", e.kind, tostring(e.name), e.t), 0)
-	title.TextColor3 = Theme.cream
+	selSummary(string.format("%s · %.2fs", e.kind, e.t))
+	Ui.caption(selBody, tostring(e.name), 0).TextColor3 = Theme.cream
 	if e.kind == "sfx" then
 		numField(e, "vol", "Volume", 0.5, "0 to 10", 1, 0, 10)
 		numField(e, "pitch", "Speed", 1, "playback speed / pitch", 2, 0.05, 5)
@@ -1742,9 +2342,9 @@ local function showEvent()
 			end
 		end, 1)
 	elseif e.kind == "attach" then
-		infoLabel(selBody, e.to ~= "" and ("sticks to " .. e.to) or "free from here", 1)
+		Ui.caption(selBody, e.to ~= "" and ("sticks to " .. e.to) or "free from here", 1)
 	elseif e.kind == "plant" then
-		infoLabel(selBody, e.on and (e.foot .. " planted from here") or (e.foot .. " lifted from here"), 1)
+		Ui.caption(selBody, e.on and (e.foot .. " planted from here") or (e.foot .. " lifted from here"), 1)
 	end
 	if e.part and e.kind ~= "attach" then
 		Ui.field(selBody, "On part", e.part, "which part it plays on", function(text)
@@ -1756,82 +2356,133 @@ local function showEvent()
 		end, 9)
 	end
 	local btns = Ui.row(selBody, 10)
-	Ui.button("Preview", "ghost", "play it now", function()
+	cell(btns, Ui.button("Preview", "ghost", "play it now", function()
 		previewEvent(e)
-	end).Parent = btns
-	Ui.button("Duplicate", "ghost", "copy it to the playhead", function()
+	end))
+	cell(btns, Ui.button("Duplicate", "ghost", "copy it to the playhead", function()
 		commit("Duplicate Event", function()
 			local copy = table.clone(e)
 			copy.t = state.time
 			state.selKey = AnimData.addEvent(state.anim, copy)
 		end)
-	end).Parent = btns
+	end))
 end
-selSec.Visible = false
+selOuter.Visible = false
 
--- animation settings
-local animSec = Ui.section("Animation", inspector, 12)
-local animRow = Ui.row(animSec, 1)
-local loopBtn
-loopBtn = Ui.button("Loop", "ghost", "does the exported animation loop", function()
-	commit("Loop", function()
-		state.anim.loop = not state.anim.loop
-	end)
-end)
-loopBtn.Parent = animRow
-local prioDrop, setPrioText = Ui.dropdown({ "Core", "Idle", "Movement", "Action", "Action2", "Action3", "Action4" }, "Action", "animation priority in game", function(v)
-	commit("Priority", function()
-		state.anim.priority = v
-	end)
-end)
-prioDrop.Parent = animRow
-local idBox = Ui.textbox("anim id", "paste the uploaded animation id here so KineticPlayer can play it", function(text)
-	if not state.rig then
+-- ============ CAM TAB ============
+
+local camBody, camSummary = Ui.section("Camera", pages.Cam, 1, true)
+Ui.caption(camBody, "line up the viewport, then Key Camera", 0)
+actions["Key Camera"] = function()
+	if not needRig() then
 		return
 	end
-	local id = text:match("%d+") or ""
-	commit("Anim ID", function()
-		state.anim.animId = id
-		local pkgs = ReplicatedStorage:FindFirstChild("KineticAnims")
-		local pkg = pkgs and pkgs:FindFirstChild(state.rig.Name .. "_Anim")
-		if pkg then
-			pkg:SetAttribute("AnimationId", id)
-		end
+	local cam = workspace.CurrentCamera
+	commit("Key Camera", function()
+		local k = AnimData.setKey(state.anim, "@camera", state.time, state.root.CFrame:ToObjectSpace(cam.CFrame), state.defStyle, state.defDir)
+		k.fov = cam.FieldOfView
+		state.selKey, state.selLane = k, "@camera"
 	end)
-	if id ~= "" then
-		flash("anim id saved")
+end
+local camRow = Ui.row(camBody, 1, 1)
+cell(camRow, Ui.button("Key Camera", "primary", "saves the current viewport camera (and FOV) at the playhead", actions["Key Camera"]))
+local function setCamView(on)
+	state.camView = on
+	local cam = workspace.CurrentCamera
+	if on then
+		state.savedCam = { cf = cam.CFrame, fov = cam.FieldOfView }
+		applyCamera()
+	elseif state.savedCam then
+		cam.CFrame = state.savedCam.cf
+		cam.FieldOfView = state.savedCam.fov
 	end
-end)
-idBox.Parent = animRow
+	camSummary(on and "viewing" or "")
+end
+local camViewRow, setCamViewToggle = Ui.toggle("Look through camera", false, "look through the animated camera while scrubbing / playing", setCamView)
+place(camViewRow, camBody, 2)
+actions["Camera View"] = function()
+	setCamView(not state.camView)
+	setCamViewToggle(state.camView)
+end
+Ui.caption(camBody, "no camera keys = the player's camera is never touched", 3)
+
+-- ============ REFRESH ============
 
 refreshInspector = function()
 	showEvent()
-	jointName.Text = state.selJoint or "nothing selected"
 	local key = state.selKey
 	local isEvent = state.selLane == "@events"
+	cardDiamond.BackgroundColor3 = Theme.cream
+	if not state.rig then
+		cardTitle.Text = "No rig loaded"
+		cardSub.Text = "spawn one from the rig picker"
+	elseif isEvent and key then
+		cardTitle.Text = tostring(key.name)
+		cardSub.Text = string.format("%s event at %.2fs", key.kind, key.t)
+		cardDiamond.BackgroundColor3 = Theme.redHint
+	elseif state.selLane == "@camera" and key then
+		cardTitle.Text = "Camera"
+		cardSub.Text = string.format("key at %.2fs · %s %s", key.t, key.style, key.dir)
+	elseif state.selJoint then
+		cardTitle.Text = state.selJoint
+		if key then
+			cardSub.Text = string.format("key at %.2fs · %s %s", key.t, key.style, key.dir)
+		else
+			local here = AnimData.keyAt(state.anim, state.selJoint, state.time)
+			cardSub.Text = here and "keyed at the playhead" or "not keyed here, drag it or hit Key"
+		end
+	else
+		cardTitle.Text = "Nothing picked"
+		cardSub.Text = "click a body part or a track"
+	end
+
 	if key and isEvent then
-		easeInfo.Text = string.format("%s at %.2fs", tostring(key.name), key.t)
-	elseif key then
-		easeInfo.Text = string.format("%s key at %.2fs", state.selLane == "@camera" and "camera" or "joint", key.t)
+		easeInfo.Text = "events don't ease, showing the default"
+	elseif key and key.style then
+		easeInfo.Text = string.format("picked key at %.2fs", key.t)
 	else
 		easeInfo.Text = "default for new keys"
 	end
-	local useKey = key and not isEvent
-	setStyleText(useKey and key.style or state.defStyle)
-	setDirText(useKey and key.dir or state.defDir)
-	Ui.setActive(loopBtn, state.anim.loop)
-	Ui.setActive(groundBtn, state.anim.ground == true)
+	local useKey = key and not isEvent and key.style
+	drawEase(useKey and key.style or state.defStyle, useKey and key.dir or state.defDir)
+
+	setLoopToggle(state.anim.loop == true, true)
+	setGroundToggle(state.anim.ground == true, true)
+	setPrioText(state.anim.priority)
+	animSummary(string.format("%.2fs · %s%s", state.anim.length, state.anim.priority, state.anim.loop and " · loop" or ""))
+	feetSummary(state.anim.ground and "ground on" or "ground off")
 	if not sinkBox:IsFocused() then
-		sinkBox.Text = "sink " .. tostring(state.anim.sink or 0)
+		sinkBox.Text = tostring(state.anim.sink or 0)
 	end
 	if not floorBox:IsFocused() then
 		floorBox.Text = state.anim.floor and string.format("%.2f", state.anim.floor) or ""
 	end
-	setPrioText(state.anim.priority)
+	if not lengthField:IsFocused() then
+		lengthField.Text = string.format("%g", state.anim.length)
+	end
 	if not idBox:IsFocused() then
 		idBox.Text = state.anim.animId or ""
 	end
+	syncTransform()
 end
+
+-- zoom slider drives the timeline
+local function setZoomFrom(x)
+	local a = math.clamp((x - zoomTrack.AbsolutePosition.X) / math.max(zoomTrack.AbsoluteSize.X, 1), 0, 1)
+	zoomFill.Size = UDim2.fromScale(a, 1)
+	zoomKnob.Position = UDim2.fromScale(a, 0.5)
+	if timeline then
+		timeline:setZoom(1 + a * a * 15)
+	end
+end
+zoomTrack.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		setZoomFrom(input.Position.X)
+		Ui.beginDrag(function(p)
+			setZoomFrom(p.X)
+		end)
+	end
+end)
 
 -- timeline
 timeline = Timeline.new(timelineHolder, {
@@ -1846,6 +2497,9 @@ timeline = Timeline.new(timelineHolder, {
 	selectKey = function(lane, key)
 		state.selLane = lane
 		state.selKey = key
+		if lane == "@events" then
+			openTab("FX")
+		end
 		if state.jointByName[lane] then
 			state.selJoint = lane
 			gizmo:set(state.jointByName[lane])
@@ -1921,7 +2575,7 @@ animWidget:GetPropertyChangedSignal("Enabled"):Connect(function()
 			workspace.CurrentCamera.FieldOfView = state.savedCam.fov
 		end
 		state.camView = false
-		Ui.setActive(camViewBtn, false)
+		setCamViewToggle(false, true)
 		plugin:Deactivate()
 	elseif state.rig then
 		onion:build(state)

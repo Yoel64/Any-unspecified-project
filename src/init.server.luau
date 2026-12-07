@@ -16,6 +16,9 @@ local Timeline = require(script.Timeline)
 local Onion = require(script.Onion)
 local Pose = require(script.Pose)
 local Effects = require(script.Effects)
+local Props = require(script.Props)
+local KineticPlayer = require(script.KineticPlayer)
+local StarterPack = game:GetService("StarterPack")
 
 local VERSION = "1.0.0"
 local new = Ui.new
@@ -66,6 +69,8 @@ local state = {
 	sfxName = Effects.soundNames[1],
 	sfxCustom = "",
 	sfxVol = 0.5,
+	attachTarget = "Right Hand",
+	shakeStrength = 1,
 }
 
 local gizmo = Gizmo.new()
@@ -182,13 +187,16 @@ local function applyCamera()
 end
 
 local function applyPose()
+	if not state.rig then
+		return
+	end
+	local pose = Props.poseAt(state, state.time)
 	for _, j in state.joints do
-		j.motor.Transform = AnimData.sample(state.anim.tracks[j.name], state.time) or CFrame.identity
+		j.motor.Transform = pose[j.name]
 	end
+	Props.applyLook(state, state.time)
 	applyCamera()
-	if state.rig then
-		onion:update(state)
-	end
+	onion:update(state)
 end
 
 local function refreshAll()
@@ -231,6 +239,19 @@ local function resetRig()
 			j.motor.Transform = CFrame.identity
 		end
 	end
+	if state.rig and state.rig.Parent then
+		Props.resetLook(state)
+	end
+end
+
+-- re-read joints after props get added / removed
+local function rescan()
+	state.joints, state.root = Rig.getJoints(state.rig)
+	state.jointByName, state.jointByPart = {}, {}
+	for _, j in state.joints do
+		state.jointByName[j.name] = j
+		state.jointByPart[j.part1] = j
+	end
 end
 
 local function setTime(t)
@@ -268,10 +289,25 @@ local function previewEvent(e)
 		local template = folder and folder:FindFirstChild(e.name)
 		local part = (e.part and state.rig:FindFirstChild(e.part, true)) or state.root
 		if template and part and part:IsA("BasePart") then
-			Effects.fire(template, part, e.dur or 0.5)
+			Effects.fire(template, part, e)
 		end
 	elseif e.kind == "sfx" then
-		Effects.playSound(e.id, e.vol, e.pitch)
+		Effects.playSound(e)
+	elseif e.kind == "marker" then
+		flash("marker: " .. tostring(e.name))
+	elseif e.kind == "shake" and not state.camView then
+		local cam = workspace.CurrentCamera
+		local base, start, seed = cam.CFrame, os.clock(), math.random() * 100
+		local conn
+		conn = RunService.PreRender:Connect(function()
+			local k = 1 - (os.clock() - start) / (e.dur or 0.3)
+			if k <= 0 then
+				cam.CFrame = base
+				conn:Disconnect()
+				return
+			end
+			cam.CFrame = base * KineticPlayer.ShakeOffset(e.strength or 1, k, os.clock(), seed)
+		end)
 	end
 end
 
@@ -283,11 +319,7 @@ local function loadRig(model)
 	state.selJoint, state.selLane, state.selKey = nil, nil, nil
 	gizmo:set(nil)
 	if model then
-		state.joints, state.root = Rig.getJoints(model)
-		for _, j in state.joints do
-			state.jointByName[j.name] = j
-			state.jointByPart[j.part1] = j
-		end
+		rescan()
 		state.anim = Store.load(model) or AnimData.new()
 		plugin:Activate(true)
 		flash("loaded " .. model.Name .. "  |  click a body part to pose it")
@@ -331,6 +363,22 @@ gizmo.ikMove = function(_, offset)
 	return true
 end
 gizmo.onCommit = function()
+	local name = state.selJoint
+	local prop = name and state.anim.props[name]
+	local to = prop and Props.attachedAt(state.anim, name, state.time)
+	if to then
+		-- moving an attached prop changes how it's held
+		local j = state.jointByName[name]
+		local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
+			return state.jointByName[n].motor.Transform
+		end)
+		local propWorld = world[j.parent] * j.c0 * j.motor.Transform * j.c1:Inverse()
+		commit("Grip", function()
+			prop.grip = world[to]:Inverse() * propWorld
+		end)
+		ikChain = nil
+		return
+	end
 	if ikChain then
 		local names = {}
 		for _, j in ikChain do
@@ -419,6 +467,11 @@ mouse.Button1Down:Connect(function()
 		end
 	end
 	local j = target and state.jointByPart[target]
+	if not j then
+		local propModel = target:FindFirstAncestorWhichIsA("Model")
+		local propName = propModel and propModel:GetAttribute("KineticProp")
+		j = propName and state.jointByName[propName]
+	end
 	if j then
 		selectJoint(j.name)
 	end
@@ -551,8 +604,8 @@ local function export()
 	end
 	play(false)
 	local isR7 = state.rig:GetAttribute("KineticRig") == "R7"
-	local kfs = isR7 and Exporter.buildR6(state.anim, state.joints, state.root.Name)
-		or Exporter.build(state.anim, state.joints, state.root.Name)
+	resetRig()
+	local kfs = isR7 and Exporter.buildR6(state) or Exporter.build(state)
 	local name = state.rig.Name .. "_Anim"
 	kfs.Name = name
 
@@ -590,8 +643,32 @@ local function export()
 
 		local data = Instance.new("StringValue")
 		data.Name = "Data"
-		data.Value = HttpService:JSONEncode({ length = state.anim.length, camera = encodeCamera(), events = events })
+		data.Value = HttpService:JSONEncode({
+			length = state.anim.length,
+			root = state.root.Name,
+			camera = encodeCamera(),
+			events = events,
+			props = Props.exportInfo(state),
+		})
 		data.Parent = pkg
+
+		if next(state.anim.props) then
+			local propFolder = Instance.new("Folder")
+			propFolder.Name = "Props"
+			for name in state.anim.props do
+				local model = Props.modelOf(state, name)
+				if model then
+					local copy = model:Clone()
+					for _, d in copy:GetDescendants() do
+						if d:IsA("BasePart") then
+							d.Anchored = false
+						end
+					end
+					copy.Parent = propFolder
+				end
+			end
+			propFolder.Parent = pkg
+		end
 
 		local src = vfxFolder(false)
 		if src and next(used) then
@@ -617,6 +694,7 @@ local function export()
 		end
 	end)
 
+	applyPose()
 	Selection:Set({ kfs })
 	plugin:SaveSelectedToRoblox()
 	flash("exported to ReplicatedStorage.KineticAnims." .. name .. "  |  paste the uploaded id into Anim ID in Tools")
@@ -792,7 +870,7 @@ Ui.button("Right > Left", "ghost", "copy the right side onto the left side", fun
 end).Parent = mirrorRow
 
 -- onion skin
-local onionSec = Ui.section("Onion Skin", inspector, 4)
+local onionSec = Ui.section("Onion Skin", inspector, 5)
 local onionRow = Ui.row(onionSec, 1)
 local onionBtn
 local function rebuildOnion()
@@ -856,7 +934,7 @@ Ui.dropdown({ "Light", "Medium", "Strong" }, "Medium", "how visible the ghosts a
 end).Parent = onionRow
 
 -- camera
-local camSec = Ui.section("Camera", inspector, 5)
+local camSec = Ui.section("Camera", inspector, 6)
 infoLabel(camSec, "line up the viewport, then Key Camera", 0)
 local camRow = Ui.row(camSec, 1)
 local camViewBtn
@@ -887,7 +965,7 @@ end)
 camViewBtn.Parent = camRow
 
 -- vfx
-local vfxSec = Ui.section("VFX", inspector, 6)
+local vfxSec = Ui.section("VFX", inspector, 7)
 infoLabel(vfxSec, "attaches to the selected joint (or root)", 0)
 local vfxRow = Ui.row(vfxSec, 1)
 Ui.dropdown(Effects.presetNames, state.vfxPreset, "built in effect to add", function(v)
@@ -979,11 +1057,11 @@ Ui.textbox("texture id", "retexture the selected effect (use your uploaded Kenne
 end).Parent = vfxRow
 
 -- sfx
-local sfxSec = Ui.section("SFX", inspector, 7)
+local sfxSec = Ui.section("SFX", inspector, 8)
 local sfxRow = Ui.row(sfxSec, 1)
 Ui.dropdown(Effects.soundNames, state.sfxName, "built in sound to add", function(v)
 	state.sfxName = v
-	Effects.playSound(Effects.soundId(v), state.sfxVol)
+	Effects.playSound({ id = Effects.soundId(v), vol = state.sfxVol })
 end).Parent = sfxRow
 Ui.dropdown({ "Vol 0.25", "Vol 0.5", "Vol 1", "Vol 2" }, "Vol 0.5", "sound volume", function(v)
 	state.sfxVol = tonumber(v:match("[%d%.]+"))
@@ -991,7 +1069,7 @@ end).Parent = sfxRow
 Ui.textbox("sound id", "optional: any audio id (must be public / roblox licensed to play in game)", function(text)
 	state.sfxCustom = text:match("%d+") or ""
 	if state.sfxCustom ~= "" then
-		Effects.playSound("rbxassetid://" .. state.sfxCustom, state.sfxVol)
+		Effects.playSound({ id = "rbxassetid://" .. state.sfxCustom, vol = state.sfxVol })
 	end
 end).Parent = sfxRow
 Ui.button("Add SFX", "primary", "adds the sound at the playhead (custom id wins if set)", function()
@@ -1013,9 +1091,309 @@ Ui.button("Add SFX", "primary", "adds the sound at the playhead (custom id wins 
 		previewEvent(e)
 	end)
 end).Parent = sfxRow
+Ui.button("Add Selected Sound", "accent", "select any Sound (drag one from the Toolbox into the game) and click this", function()
+	local sound = Selection:Get()[1]
+	if not (sound and sound:IsA("Sound")) then
+		flash("select a Sound first (drag one in from the Toolbox, then click it)")
+		return
+	end
+	if not state.rig then
+		flash("load a rig first")
+		return
+	end
+	commit("Add Sound", function()
+		local e = AnimData.addEvent(state.anim, {
+			t = state.time,
+			kind = "sfx",
+			name = sound.Name,
+			id = sound.SoundId,
+			vol = sound.Volume,
+			pitch = sound.PlaybackSpeed,
+			start = sound.TimePosition,
+			loop = sound.Looped,
+			part = state.selJoint or state.root.Name,
+		})
+		state.selKey, state.selLane = e, "@events"
+		previewEvent(e)
+	end)
+end).Parent = sfxRow
+
+-- props
+local propSec = Ui.section("Props & Tools", inspector, 4)
+infoLabel(propSec, "tools / models that move with the animation", 0)
+local propRow = Ui.row(propSec, 1)
+local function selectedProp()
+	local name = state.selJoint
+	if name and state.anim.props[name] then
+		return name
+	end
+	flash("select a prop first (click it or its row)")
+	return nil
+end
+local function addProp(source)
+	if not state.rig then
+		flash("load a rig first")
+		return
+	end
+	local target = Props.partFor(state, state.attachTarget)
+	local name, err
+	commit("Add Prop", function()
+		local ok, a, b = pcall(Props.create, state, source, target)
+		if ok then
+			name, err = a, b
+		else
+			err = "couldn't add that: " .. tostring(a)
+		end
+		rescan()
+	end)
+	if name then
+		onion:build(state)
+		selectJoint(name)
+		flash("added " .. name .. (target and (" in " .. target) or ""))
+	else
+		flash(tostring(err))
+	end
+end
+Ui.dropdown(Props.targets, state.attachTarget, "where new props / Attach Here stick to", function(v)
+	state.attachTarget = v
+end).Parent = propRow
+Ui.dropdown(function()
+	local names = {}
+	for _, t in StarterPack:GetChildren() do
+		if t:IsA("Tool") then
+			table.insert(names, t.Name)
+		end
+	end
+	if #names == 0 then
+		names = { "(no tools in StarterPack)" }
+	end
+	return names
+end, "StarterPack", "add a tool from StarterPack, held like it is in game", function(v)
+	local tool = StarterPack:FindFirstChild(v)
+	if tool and tool:IsA("Tool") then
+		addProp(tool)
+	end
+end).Parent = propRow
+Ui.button("Add Selected", "primary", "add the selected tool / model / part from anywhere as a prop", function()
+	local sel = Selection:Get()[1]
+	if not (sel and (sel:IsA("Tool") or sel:IsA("Model") or sel:IsA("BasePart"))) then
+		flash("select a tool, model or part first")
+		return
+	end
+	if state.rig and sel:IsDescendantOf(state.rig) then
+		flash("that's already part of the rig")
+		return
+	end
+	addProp(sel)
+end).Parent = propRow
+Ui.button("Remove Prop", "ghost", "delete the selected prop from the animation", function()
+	local name = selectedProp()
+	if name then
+		commit("Remove Prop", function()
+			Props.remove(state, name)
+			rescan()
+			state.selJoint, state.selLane, state.selKey = nil, nil, nil
+			gizmo:set(nil)
+		end)
+		onion:build(state)
+	end
+end).Parent = propRow
+Ui.button("Attach Here", "ghost", "from the playhead on, the prop sticks to the Attach To part", function()
+	local name = selectedProp()
+	local target = name and Props.partFor(state, state.attachTarget)
+	if name and not target then
+		flash("pick a part in the attach dropdown first")
+		return
+	end
+	if name then
+		commit("Attach", function()
+			AnimData.addEvent(state.anim, { t = state.time, kind = "attach", prop = name, to = target, name = "attach " .. name })
+		end)
+	end
+end).Parent = propRow
+Ui.button("Detach Here", "ghost", "from the playhead on, the prop is free (key it to throw it)", function()
+	local name = selectedProp()
+	if name then
+		local pose = Props.poseAt(state, state.time)
+		commit("Detach", function()
+			AnimData.setKey(state.anim, name, state.time, pose[name], state.defStyle, state.defDir)
+			AnimData.addEvent(state.anim, { t = state.time, kind = "attach", prop = name, to = "", name = "detach " .. name })
+		end)
+	end
+end).Parent = propRow
+local lookScale = Ui.textbox("scale 1", "prop scale for Key Look (1 = normal)")
+local lookTrans = Ui.textbox("fade 0", "prop transparency for Key Look (0 = solid, 1 = invisible)")
+lookScale.Parent = propRow
+lookTrans.Parent = propRow
+Ui.button("Key Look", "ghost", "key the prop's scale + transparency at the playhead (great for 3d vfx)", function()
+	local name = selectedProp()
+	if not name then
+		return
+	end
+	local prop = state.anim.props[name]
+	local sc = tonumber(lookScale.Text) or 1
+	local tr = math.clamp(tonumber(lookTrans.Text) or 0, 0, 1)
+	commit("Key Look", function()
+		local list = prop.vis
+		local key
+		for _, k in list do
+			if math.abs(k.t - state.time) < 1e-4 then
+				key = k
+			end
+		end
+		if key then
+			key.sc, key.tr = sc, tr
+		else
+			key = { t = state.time, sc = sc, tr = tr, style = state.defStyle, dir = state.defDir }
+			table.insert(list, key)
+			AnimData.sort(list)
+		end
+		state.selKey, state.selLane = key, "@vis:" .. name
+	end)
+end).Parent = propRow
+
+-- markers + shake
+local evSec = Ui.section("Markers & Shake", inspector, 9)
+infoLabel(evSec, "markers call your game code on that frame", 0)
+local evRow = Ui.row(evSec, 1)
+local markerBox = Ui.textbox("Hit", "marker name your scripts listen for (onMarker)")
+markerBox.Parent = evRow
+Ui.button("Add Marker", "primary", "adds a named marker at the playhead", function()
+	if not state.rig then
+		return
+	end
+	local name = markerBox.Text ~= "" and markerBox.Text or "Hit"
+	commit("Add Marker", function()
+		state.selKey = AnimData.addEvent(state.anim, { t = state.time, kind = "marker", name = name })
+		state.selLane = "@events"
+	end)
+end).Parent = evRow
+Ui.dropdown({ "Light", "Medium", "Heavy" }, "Medium", "camera shake strength", function(v)
+	state.shakeStrength = v == "Light" and 0.5 or v == "Medium" and 1 or 2
+end).Parent = evRow
+Ui.button("Add Shake", "primary", "camera shake at the playhead (players see it in game)", function()
+	if not state.rig then
+		return
+	end
+	commit("Add Shake", function()
+		local e = AnimData.addEvent(state.anim, { t = state.time, kind = "shake", name = "shake", strength = state.shakeStrength, dur = 0.35 })
+		state.selKey, state.selLane = e, "@events"
+		previewEvent(e)
+	end)
+end).Parent = evRow
+
+-- editor for whatever event key is selected
+local selSec = Ui.section("Selected Event", inspector, 10)
+local selBody = new("Frame", {
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	LayoutOrder = 1,
+	Parent = selSec,
+}, { new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }) })
+local shownEvent
+
+local function numField(e, key, label, default, hint, order, lo, hi)
+	Ui.field(selBody, label, tostring(e[key] or default), hint, function(text, box)
+		local n = tonumber(text)
+		if n then
+			if lo then
+				n = math.clamp(n, lo, hi)
+			end
+			commit("Edit Event", function()
+				e[key] = n
+			end)
+			previewEvent(e)
+		else
+			box.Text = tostring(e[key] or default)
+		end
+	end, order)
+end
+local function vecField(e, key, label, hint, order, count)
+	local cur = e[key] and table.concat(e[key], ",") or ""
+	Ui.field(selBody, label, cur, hint, function(text)
+		local nums = {}
+		for n in text:gmatch("-?[%d%.]+") do
+			table.insert(nums, tonumber(n))
+		end
+		commit("Edit Event", function()
+			e[key] = #nums == count and nums or nil
+		end)
+		previewEvent(e)
+	end, order)
+end
+
+local function showEvent()
+	local e = state.selLane == "@events" and state.selKey or nil
+	if e == shownEvent then
+		return
+	end
+	shownEvent = e
+	for _, c in selBody:GetChildren() do
+		if c:IsA("GuiObject") then
+			c:Destroy()
+		end
+	end
+	selSec.Visible = e ~= nil
+	if not e then
+		return
+	end
+	local title = infoLabel(selBody, string.format("%s  |  %s  |  %.2fs", e.kind, tostring(e.name), e.t), 0)
+	title.TextColor3 = Theme.cream
+	if e.kind == "sfx" then
+		numField(e, "vol", "Volume", 0.5, "0 to 10", 1, 0, 10)
+		numField(e, "pitch", "Speed", 1, "playback speed / pitch", 2, 0.05, 5)
+		numField(e, "start", "Start at (s)", 0, "skip into the sound", 3, 0, 600)
+		numField(e, "len", "Length (s)", 0, "0 = full sound", 4, 0, 600)
+		numField(e, "fadeIn", "Fade in (s)", 0, "fade in time", 5, 0, 30)
+		numField(e, "fadeOut", "Fade out (s)", 0, "fade out time", 6, 0, 30)
+	elseif e.kind == "vfx" then
+		numField(e, "size", "Size x", 1, "size multiplier", 1, 0.05, 50)
+		numField(e, "amount", "Amount x", 1, "particle amount multiplier", 2, 0.05, 20)
+		numField(e, "speed", "Speed x", 1, "particle speed multiplier", 3, 0, 20)
+		numField(e, "dur", "Duration (s)", 0.5, "how long looping emitters stay on", 4, 0.05, 30)
+		numField(e, "light", "Glow", 1, "light emission 0-1", 5, 0, 1)
+		vecField(e, "color", "Colour r,g,b", "blank = original colours", 6, 3)
+		vecField(e, "offset", "Offset x,y,z", "studs from the part", 7, 3)
+	elseif e.kind == "shake" then
+		numField(e, "strength", "Strength", 1, "how hard it shakes", 1, 0, 10)
+		numField(e, "dur", "Duration (s)", 0.35, "how long it shakes", 2, 0.05, 5)
+	elseif e.kind == "marker" then
+		Ui.field(selBody, "Name", tostring(e.name), "what onMarker receives", function(text)
+			if text ~= "" then
+				commit("Edit Marker", function()
+					e.name = text
+				end)
+			end
+		end, 1)
+	elseif e.kind == "attach" then
+		infoLabel(selBody, e.to ~= "" and ("sticks to " .. e.to) or "free from here", 1)
+	end
+	if e.part and e.kind ~= "attach" then
+		Ui.field(selBody, "On part", e.part, "which part it plays on", function(text)
+			if state.rig:FindFirstChild(text, true) then
+				commit("Edit Event", function()
+					e.part = text
+				end)
+			end
+		end, 9)
+	end
+	local btns = Ui.row(selBody, 10)
+	Ui.button("Preview", "ghost", "play it now", function()
+		previewEvent(e)
+	end).Parent = btns
+	Ui.button("Duplicate", "ghost", "copy it to the playhead", function()
+		commit("Duplicate Event", function()
+			local copy = table.clone(e)
+			copy.t = state.time
+			state.selKey = AnimData.addEvent(state.anim, copy)
+		end)
+	end).Parent = btns
+end
+selSec.Visible = false
 
 -- animation settings
-local animSec = Ui.section("Animation", inspector, 8)
+local animSec = Ui.section("Animation", inspector, 11)
 local animRow = Ui.row(animSec, 1)
 local loopBtn
 loopBtn = Ui.button("Loop", "ghost", "does the exported animation loop", function()
@@ -1050,6 +1428,7 @@ end)
 idBox.Parent = animRow
 
 refreshInspector = function()
+	showEvent()
 	jointName.Text = state.selJoint or "nothing selected"
 	local key = state.selKey
 	local isEvent = state.selLane == "@events"
@@ -1118,8 +1497,11 @@ timeline = Timeline.new(timelineHolder, {
 -- undo/redo reloads from the saved string
 local function reload()
 	if state.rig and state.rig.Parent then
+		rescan()
 		state.anim = Store.load(state.rig) or AnimData.new()
 		state.selKey = nil
+		shownEvent = false
+		onion:build(state)
 		state.time = math.min(state.time, state.anim.length)
 		refreshAll()
 	elseif state.rig then

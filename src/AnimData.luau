@@ -5,7 +5,7 @@ local AnimData = {}
 local EPS = 1e-4
 
 function AnimData.new()
-	return { length = 2, fps = 30, loop = true, priority = "Action", tracks = {}, events = {}, animId = "" }
+	return { length = 2, fps = 30, loop = true, priority = "Action", tracks = {}, events = {}, props = {}, animId = "" }
 end
 
 function AnimData.snap(anim, t)
@@ -13,12 +13,22 @@ function AnimData.snap(anim, t)
 end
 
 -- "@events" is the vfx/sfx lane, everything else is a cframe track
+-- "@vis:Name" is a prop's scale/transparency lane
 function AnimData.list(anim, lane)
 	if lane == "@events" then
 		return anim.events
 	end
+	if lane:sub(1, 5) == "@vis:" then
+		local prop = anim.props[lane:sub(6)]
+		return prop and prop.vis
+	end
 	return anim.tracks[lane]
 end
+
+local function isCfLane(lane)
+	return lane:sub(1, 1) ~= "@" or lane == "@camera"
+end
+AnimData.isCfLane = isCfLane
 
 function AnimData.keyAt(anim, joint, t)
 	local track = anim.tracks[joint]
@@ -65,7 +75,7 @@ function AnimData.removeKey(anim, joint, key)
 	if i then
 		table.remove(track, i)
 	end
-	if #track == 0 and joint ~= "@events" then
+	if #track == 0 and isCfLane(joint) then
 		anim.tracks[joint] = nil
 	end
 end
@@ -82,7 +92,7 @@ function AnimData.settle(anim, joint, moved)
 	if not track then
 		return
 	end
-	if joint == "@events" then
+	if not isCfLane(joint) then
 		AnimData.sort(track)
 		return
 	end
@@ -153,7 +163,15 @@ function AnimData.encode(anim)
 		animId = anim.animId,
 		tracks = {},
 		events = anim.events,
+		props = {},
 	}
+	for name, prop in anim.props do
+		local vis = {}
+		for _, k in prop.vis do
+			table.insert(vis, { t = k.t, sc = k.sc, tr = k.tr, s = k.style, d = k.dir })
+		end
+		out.props[name] = { g = { prop.grip:GetComponents() }, model = prop.model, vis = vis }
+	end
 	for joint, track in anim.tracks do
 		local list = table.create(#track)
 		for i, k in track do
@@ -175,6 +193,16 @@ function AnimData.decode(str)
 	anim.loop = data.loop ~= false
 	anim.priority = data.priority or anim.priority
 	anim.animId = data.animId or ""
+	if type(data.props) == "table" then
+		for name, p in data.props do
+			local vis = {}
+			for _, k in p.vis or {} do
+				table.insert(vis, { t = k.t, sc = k.sc or 1, tr = k.tr or 0, style = k.s or "Cubic", dir = k.d or "InOut" })
+			end
+			AnimData.sort(vis)
+			anim.props[name] = { grip = CFrame.new(table.unpack(p.g)), model = p.model, vis = vis }
+		end
+	end
 	if type(data.events) == "table" then
 		for _, e in data.events do
 			if type(e) == "table" and type(e.t) == "number" then

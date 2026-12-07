@@ -184,47 +184,22 @@ function Effects.fromStore(assetId)
 	return att
 end
 
--- editor preview (runtime has its own copy in KineticPlayer)
-function Effects.fire(template, part, duration)
-	local fx = template:Clone()
-	fx.Parent = part
-	local maxLife = 0
-	for _, pe in fx:GetDescendants() do
-		if pe:IsA("ParticleEmitter") then
-			maxLife = math.max(maxLife, pe.Lifetime.Max)
-			local count = pe:GetAttribute("EmitCount") or 0
-			if count > 0 then
-				pe:Emit(count)
-			else
-				pe.Enabled = true
-			end
-		end
-	end
-	task.delay(duration, function()
-		for _, pe in fx:GetDescendants() do
-			if pe:IsA("ParticleEmitter") then
-				pe.Enabled = false
-			end
-		end
-	end)
-	task.delay(duration + maxLife + 0.1, function()
-		fx:Destroy()
-	end)
-	return fx
+-- editor preview uses the same code as the game so they match
+local KineticPlayer = require(script.Parent.KineticPlayer)
+
+function Effects.fire(template, part, e)
+	return KineticPlayer.FireVFX(template, part, e)
 end
 
 local previewSound
-function Effects.playSound(id, volume, pitch)
+function Effects.playSound(e)
 	if previewSound then
 		previewSound:Destroy()
 	end
-	local s = Instance.new("Sound")
-	s.Archivable = false
-	s.SoundId = id
-	s.Volume = volume or 0.5
-	s.PlaybackSpeed = pitch or 1
-	previewSound = s
-	SoundService:PlayLocalSound(s)
+	previewSound = KineticPlayer.PlaySound(e, nil, function(s)
+		s.Archivable = false
+		SoundService:PlayLocalSound(s)
+	end)
 end
 
 return Effects

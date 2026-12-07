@@ -10,6 +10,14 @@ local NAME_W = 118
 local ROW_H = 18
 local RULER_H = 18
 
+local eventColors = {
+	vfx = Color3.fromRGB(200, 40, 55),
+	sfx = Color3.fromRGB(205, 160, 90),
+	attach = Color3.fromRGB(241, 233, 219),
+	marker = Color3.fromRGB(110, 200, 150),
+	shake = Color3.fromRGB(255, 130, 50),
+}
+
 -- ctx: getState, scrub(t), selectJoint(name), selectKey(lane, key), moveKey(lane, key, t, final), deleteKey(lane, key)
 function Timeline.new(parent, ctx)
 	local self = setmetatable({ ctx = ctx }, Timeline)
@@ -132,10 +140,14 @@ end
 function Timeline:lanes(st)
 	local lanes = {
 		{ id = "@camera", label = "Camera", keys = st.anim.tracks["@camera"] or {}, special = true },
-		{ id = "@events", label = "VFX / SFX", keys = st.anim.events, special = true },
+		{ id = "@events", label = "Events", keys = st.anim.events, special = true },
 	}
 	for _, j in st.joints do
-		table.insert(lanes, { id = j.name, label = j.name, keys = st.anim.tracks[j.name] or {} })
+		local isProp = st.anim.props[j.name] ~= nil
+		table.insert(lanes, { id = j.name, label = isProp and ("[prop] " .. j.name) or j.name, keys = st.anim.tracks[j.name] or {} })
+		if isProp then
+			table.insert(lanes, { id = "@vis:" .. j.name, label = "   look", keys = st.anim.props[j.name].vis, special = true })
+		end
 	end
 	return lanes
 end
@@ -146,8 +158,10 @@ function Timeline:keyButton(lane, key, length, st)
 	local color = Theme.crimson
 	if lane.id == "@camera" then
 		color = Theme.creamDim
-	elseif isEvent and key.kind == "sfx" then
-		color = Color3.fromRGB(205, 160, 90)
+	elseif lane.id:sub(1, 5) == "@vis:" then
+		color = Color3.fromRGB(150, 110, 200)
+	elseif isEvent then
+		color = eventColors[key.kind] or Theme.crimson
 	end
 	local d = new("TextButton", {
 		AutoButtonColor = false,
@@ -156,13 +170,20 @@ function Timeline:keyButton(lane, key, length, st)
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(8, 8),
 		Position = UDim2.new(key.t / length, -4, 0.5, -4),
-		Rotation = (isEvent or key.style == "Constant") and 0 or 45,
+		Rotation = ((isEvent and key.kind ~= "attach") or key.style == "Constant") and 0 or 45,
 		ZIndex = 3,
 	}, {
 		Ui.stroke(isSel and Theme.redHint or Theme.cream, isSel and 0 or 0.65),
-		isEvent and Ui.corner(4) or nil,
+		(isEvent and key.kind ~= "attach") and Ui.corner(4) or nil,
 	})
-	local info = isEvent and ((key.kind == "vfx" and "vfx: " or "sfx: ") .. tostring(key.name)) or (key.style .. " " .. key.dir)
+	local info
+	if isEvent then
+		info = key.kind .. ": " .. tostring(key.name)
+	elseif lane.id:sub(1, 5) == "@vis:" then
+		info = string.format("scale %g  transparency %g", key.sc, key.tr)
+	else
+		info = key.style .. " " .. key.dir
+	end
 	Ui.hint(d, string.format("%.2fs  |  %s  |  drag to move, right click to delete", key.t, info))
 	d.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton2 then

@@ -301,6 +301,26 @@ function Ui.textbox(placeholder, hint, onCommit, width)
 	return box
 end
 
+-- label + textbox row for editing a value
+function Ui.field(parent, label, value, hint, onCommit, order)
+	local row = new("Frame", {
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 22),
+		LayoutOrder = order or 0,
+		Parent = parent,
+	})
+	local l = Ui.label(label, 11, Theme.creamDim)
+	l.AutomaticSize = Enum.AutomaticSize.None
+	l.Size = UDim2.new(0.45, 0, 1, 0)
+	l.Parent = row
+	local box = Ui.textbox("", hint, onCommit)
+	box.Text = value
+	box.Position = UDim2.fromScale(0.45, 0)
+	box.Size = UDim2.new(0.55, 0, 1, 0)
+	box.Parent = row
+	return box
+end
+
 -- full screen catcher so drags keep tracking anywhere in the widget
 function Ui.beginDrag(onMove, onEnd)
 	local catcher = new("TextButton", {

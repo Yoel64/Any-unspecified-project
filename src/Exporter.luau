@@ -1,5 +1,6 @@
 local AnimData = require(script.Parent.AnimData)
 local Rig = require(script.Parent.Rig)
+local Props = require(script.Parent.Props)
 
 local Exporter = {}
 local BAKE_FPS = 60
@@ -29,6 +30,16 @@ local function bakeTrack(track)
 		end
 	end
 	return out
+end
+
+local function frames(anim)
+	local list, t = {}, 0
+	while t < anim.length - 1e-6 do
+		table.insert(list, t)
+		t += 1 / BAKE_FPS
+	end
+	table.insert(list, anim.length)
+	return list
 end
 
 local function buildSequence(anim, parentOf, rootName, tracks)
@@ -91,36 +102,53 @@ local function buildSequence(anim, parentOf, rootName, tracks)
 	return kfs
 end
 
-function Exporter.build(anim, joints, rootName)
+-- props follow hands etc so they get baked every frame
+local function bakeProps(state, tracks, parentOf, rootName)
+	if next(state.anim.props) == nil then
+		return
+	end
+	for _, t in frames(state.anim) do
+		local pose = Props.poseAt(state, t)
+		for name in state.anim.props do
+			if state.jointByName[name] then
+				parentOf[name] = rootName
+				tracks[name] = tracks[name] or {}
+				table.insert(tracks[name], { t = r(t), cf = pose[name], style = Enum.PoseEasingStyle.Linear })
+			end
+		end
+	end
+end
+
+function Exporter.build(state)
+	local anim = state.anim
 	local parentOf = {}
-	for _, j in joints do
+	for _, j in state.joints do
 		parentOf[j.name] = j.parent
 	end
 	local tracks = {}
 	for joint, track in anim.tracks do
-		if parentOf[joint] then
+		if parentOf[joint] and not anim.props[joint] then
 			tracks[joint] = bakeTrack(track)
 		end
 	end
-	return buildSequence(anim, parentOf, rootName, tracks)
+	bakeProps(state, tracks, parentOf, state.root.Name)
+	return buildSequence(anim, parentOf, state.root.Name, tracks)
 end
 
 -- r7 to r6: solve world pose every frame then fit it onto r6 joints
-function Exporter.buildR6(anim, joints, rootName)
+function Exporter.buildR6(state)
 	local spec = Rig.r6Spec()
 	local parentOf = {}
 	for _, j in spec.joints do
 		parentOf[j.name] = j.parent
 	end
-
 	local tracks = {}
-	local step = 1 / BAKE_FPS
-	local t = 0
-	while t <= anim.length + 1e-6 do
-		local world = Rig.solveWorld(joints, rootName, function(name)
-			return AnimData.sample(anim.tracks[name], t) or CFrame.identity
+	for _, t in frames(state.anim) do
+		local pose = Props.poseAt(state, t)
+		local world = Rig.solveWorld(state.joints, state.root.Name, function(name)
+			return pose[name]
 		end)
-		world[spec.rootName] = world[spec.rootName] or world[rootName]
+		world[spec.rootName] = world[spec.rootName] or world[state.root.Name]
 		for _, j in spec.joints do
 			local p0, p1 = world[j.parent], world[j.name]
 			if p0 and p1 then
@@ -132,9 +160,9 @@ function Exporter.buildR6(anim, joints, rootName)
 				})
 			end
 		end
-		t += step
 	end
-	return buildSequence(anim, parentOf, spec.rootName, tracks)
+	bakeProps(state, tracks, parentOf, spec.rootName)
+	return buildSequence(state.anim, parentOf, spec.rootName, tracks)
 end
 
 return Exporter

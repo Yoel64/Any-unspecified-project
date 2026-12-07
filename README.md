@@ -33,3 +33,31 @@ camera is only touched if you keyed it. effects/camera run on whoever calls Play
 ## kenney vfx textures (CC0)
 download packs from kenney.nl (particle pack, smoke particles), bulk import them with studio's Asset Manager,
 then paste a texture id into the **texture id** box with a VFX key selected.
+
+## example: pickaxe swing with sfx, vfx, throw + catch
+1. Spawn Rig (R15 or whatever your game uses)
+2. Props & Tools: Attach To = Right Hand, pick your pickaxe from the StarterPack dropdown
+   (or select the pickaxe model anywhere and hit Add Selected). it's held with the tool's real grip
+3. pose the swing, key it. drag the pickaxe while it's attached to fix how it's held
+4. throw: playhead where it leaves the hand > select pickaxe > Detach Here, then key it flying
+5. catch: key it near the hand, then Attach Here and it snaps back into the grip
+6. drag a sound from the Toolbox into the game, select it, Add Selected Sound at the swing.
+   click the event dot to edit volume / speed / start / length / fades
+7. Add VFX (Impact Burst / Sparks) on the impact frame, tweak size / amount / colour in Selected Event
+8. Add Shake + Add Marker "Hit" on the impact frame
+9. 3d vfx: Add Selected any model you made (Attach To = None), Key Look with scale / fade to grow + fade it
+10. Export, upload, paste the id into Anim ID
+
+```lua
+-- server script: everyone sees the swing, pickaxe, vfx, sfx
+local KineticPlayer = require(game.ReplicatedStorage.KineticPlayer)
+KineticPlayer.Play(character, game.ReplicatedStorage.KineticAnims.MyRig_Anim, {
+	onMarker = function(name)
+		if name == "Hit" then
+			-- damage the rock here
+		end
+	end,
+})
+```
+the tool they were holding gets unequipped during the animation and re-equipped after.
+the pickaxe prop is removed when it ends. call it from a LocalScript too if you want camera keys / shake.

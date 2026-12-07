@@ -1,5 +1,5 @@
-local AnimData = require(script.Parent.AnimData)
 local Rig = require(script.Parent.Rig)
+local Props = require(script.Parent.Props)
 
 local Onion = {}
 Onion.__index = Onion
@@ -162,8 +162,9 @@ function Onion:update(state)
 		local hidden = t == nil
 		local world
 		if not hidden then
+			local pose = Props.poseAt(state, t)
 			world = Rig.solveWorld(state.joints, state.root.Name, function(name)
-				return AnimData.sample(state.anim.tracks[name], t) or CFrame.identity
+				return pose[name]
 			end)
 		end
 		for i, g in slot.parts do

@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Kinetic Animator redesign</title>
+<style>
+:root{
+  --ink:#121010; --ink2:#1a1717; --ink3:#241f1f; --line:rgba(241,233,219,.08); --line2:rgba(241,233,219,.14);
+  --crim:#8a1624; --crim2:#b0243a; --crimDeep:#4e0a13; --cream:#f3e8dc; --creamDim:#a89d93; --creamMute:#6f6660;
+  --glass:rgba(18,16,16,.70); --glass2:rgba(26,23,23,.55);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1600px;height:900px;overflow:hidden;font-family:Inter,sans-serif;color:var(--cream);font-size:11px;position:relative;
+  background:linear-gradient(#5d9fd8 0%,#a8cdea 33%,#c9d6df 34%,#8f949b 35%,#6c7077 100%)}
+/* fake baseplate grid */
+.floor{position:absolute;left:-400px;right:-400px;top:310px;height:900px;transform:perspective(500px) rotateX(62deg);transform-origin:top;
+  background-image:linear-gradient(rgba(40,42,48,.55) 2px,transparent 2px),linear-gradient(90deg,rgba(40,42,48,.55) 2px,transparent 2px);background-size:60px 60px}
+/* rig */
+.rig{position:absolute;left:600px;top:150px}
+.rig div{position:absolute;background:#3b3f46;border-radius:3px;box-shadow:inset 0 -6px 0 rgba(0,0,0,.25)}
+.rig .sel{background:#4a4f57;outline:2px solid #f3e8dc;outline-offset:1px}
+.gz{position:absolute;height:4px;border-radius:2px}
+.gz::after{content:"";position:absolute;right:-8px;top:-6px;border:8px solid transparent}
+.ghost div{background:rgba(176,36,58,.25)!important;box-shadow:none!important}
+/* grain */
+.grain::before{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;opacity:.07;mix-blend-mode:overlay;z-index:50;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>")}
+.win{position:absolute;background:var(--glass);border:1px solid rgba(176,36,58,.45);border-radius:10px;overflow:hidden;
+  box-shadow:0 24px 60px rgba(0,0,0,.45),0 0 0 1px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,235,225,.06)}
+.title{height:30px;display:flex;align-items:center;gap:10px;padding:0 8px 0 12px;background:linear-gradient(180deg,rgba(40,32,32,.85),rgba(22,19,19,.85));border-bottom:1px solid var(--crim);position:relative}
+.title::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,var(--crim2),transparent);opacity:.9}
+.logo{width:14px;height:14px;border-radius:4px;background:linear-gradient(135deg,#a51e30,#3b070e);display:grid;place-items:center;box-shadow:0 0 10px rgba(229,56,80,.45)}
+.logo i{width:6px;height:6px;background:var(--cream);transform:rotate(45deg);border-radius:1px}
+.brand{font-weight:800;letter-spacing:.14em;font-size:11px}.brand b{color:var(--crim2);font-weight:500}
+.menu{display:flex;gap:2px;margin-left:10px}.menu span{padding:4px 8px;border-radius:5px;color:var(--creamDim);font-weight:500}
+.menu span:hover,.menu .on{background:rgba(241,233,219,.07);color:var(--cream)}
+.wbtn{width:22px;height:20px;border-radius:5px;display:grid;place-items:center;color:var(--creamDim);font-size:13px}
+.wbtn.x:hover{background:var(--crim)}
+.sp{flex:1}
+/* toolbar */
+.bar{height:44px;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--glass2);border-bottom:1px solid var(--line)}
+.chip{height:28px;display:flex;align-items:center;gap:7px;padding:0 10px;border-radius:7px;background:rgba(241,233,219,.05);border:1px solid var(--line2);color:var(--cream);font-weight:600}
+.chip small{color:var(--creamMute);font-weight:500}
+.dot{width:7px;height:7px;border-radius:50%;background:#4fd18b;box-shadow:0 0 8px #4fd18b}
+.btn{height:28px;padding:0 12px;border-radius:7px;display:flex;align-items:center;gap:6px;font-weight:600;color:var(--cream);background:rgba(241,233,219,.05);border:1px solid var(--line2)}
+.btn.cream{background:linear-gradient(180deg,#f7ede2,#e6d6c6);color:#2a1014;border-color:#fff3e8;box-shadow:inset 0 -2px 0 rgba(138,22,36,.25),0 0 0 1px rgba(176,36,58,.25)}
+.btn.red{background:linear-gradient(180deg,#a51e30,#7a1220);border-color:#c8384e;box-shadow:0 0 18px rgba(176,36,58,.45),inset 0 1px 0 rgba(255,200,200,.25)}
+.trans{display:flex;gap:3px;padding:3px;border-radius:9px;background:rgba(0,0,0,.25);border:1px solid var(--line)}
+.tb{width:30px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--creamDim);font-size:11px}
+.tb.play{background:linear-gradient(180deg,#f7ede2,#e3d1bf);color:var(--crim);width:38px;box-shadow:0 0 14px rgba(243,232,220,.25)}
+.tb.on{color:var(--crim2)}
+.time{font-family:"JetBrains Mono",monospace;font-size:18px;font-weight:700;letter-spacing:.02em;padding:0 6px}
+.time span{color:var(--creamMute);font-size:12px;font-weight:500}
+.frame{font-family:"JetBrains Mono",monospace;color:var(--crim2);font-weight:700;font-size:11px;padding:3px 7px;border-radius:5px;background:rgba(176,36,58,.12);border:1px solid rgba(176,36,58,.35)}
+.seg{display:flex;padding:2px;border-radius:7px;background:rgba(0,0,0,.25);border:1px solid var(--line)}
+.seg span{padding:5px 9px;border-radius:5px;color:var(--creamDim);font-weight:600}
+.seg .on{background:rgba(241,233,219,.1);color:var(--cream);box-shadow:inset 0 -2px 0 var(--crim2)}
+/* timeline */
+.body{display:flex;height:calc(100% - 30px - 44px - 24px)}
+.tracks{width:200px;border-right:1px solid var(--line);background:rgba(14,12,12,.45)}
+.ruler,.thead{height:24px;border-bottom:1px solid var(--line)}
+.thead{display:flex;align-items:center;padding:0 10px;gap:6px;color:var(--creamMute);font-weight:700;letter-spacing:.12em;font-size:9px}
+.search{flex:1;height:16px;border-radius:4px;background:rgba(0,0,0,.25);border:1px solid var(--line);color:var(--creamMute);font-size:9px;padding-left:6px;letter-spacing:0;font-weight:500;display:flex;align-items:center}
+.row{height:22px;display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--creamDim);font-weight:500;border-bottom:1px solid rgba(241,233,219,.03)}
+.row.grp{color:var(--creamMute);font-size:9px;font-weight:700;letter-spacing:.14em;background:rgba(0,0,0,.18)}
+.row.grp i{color:var(--crim2);font-style:normal}
+.row.sel{background:linear-gradient(90deg,rgba(176,36,58,.35),rgba(176,36,58,.06));color:var(--cream);box-shadow:inset 2px 0 0 var(--crim2)}
+.row .ind{margin-left:auto;display:flex;gap:6px;color:var(--creamMute);font-size:9px}
+.sw{width:8px;height:8px;border-radius:2px}
+.lane{flex:1;position:relative;background:repeating-linear-gradient(90deg,transparent 0 47px,rgba(241,233,219,.035) 47px 48px)}
+.ruler{position:relative;background:rgba(0,0,0,.2);font-family:"JetBrains Mono",monospace;font-size:9px;color:var(--creamMute)}
+.ruler span{position:absolute;top:4px}
+.ruler i{position:absolute;bottom:0;width:1px;height:5px;background:var(--line2)}
+.lrow{height:22px;position:relative;border-bottom:1px solid rgba(241,233,219,.03)}
+.lrow.grp{background:rgba(0,0,0,.18)}
+.lrow.sel{background:rgba(176,36,58,.08)}
+.k{position:absolute;top:6px;width:10px;height:10px;transform:rotate(45deg);background:var(--cream);border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.5)}
+.k.s{background:var(--crim2);box-shadow:0 0 0 2px var(--cream),0 0 12px rgba(229,56,80,.8)}
+.k.e{background:transparent;border:2px solid var(--cream)}
+.k.sm{width:7px;height:7px;top:8px;background:var(--creamDim)}
+.seg2{position:absolute;top:10px;height:2px;background:rgba(243,232,220,.18)}
+.seg2.ease{background:linear-gradient(90deg,rgba(176,36,58,.7),rgba(243,232,220,.35))}
+.pill{position:absolute;top:3px;height:16px;border-radius:4px;padding:0 6px;font-size:9px;font-weight:700;display:flex;align-items:center;gap:4px;color:#fff}
+.pill.v{background:linear-gradient(90deg,rgba(220,80,40,.85),rgba(220,80,40,.25));border:1px solid rgba(255,140,90,.6)}
+.pill.a{background:linear-gradient(90deg,rgba(70,140,220,.85),rgba(70,140,220,.25));border:1px solid rgba(120,180,255,.6)}
+.pill.p{background:linear-gradient(90deg,rgba(150,90,220,.85),rgba(150,90,220,.2));border:1px solid rgba(190,140,255,.6)}
+.head{position:absolute;top:0;bottom:0;width:2px;background:var(--crim2);box-shadow:0 0 10px rgba(229,56,80,.8);z-index:5}
+.head::before{content:"";position:absolute;left:-7px;top:0;width:16px;height:14px;background:var(--crim2);clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%)}
+.status{height:24px;display:flex;align-items:center;gap:14px;padding:0 10px;border-top:1px solid var(--line);color:var(--creamMute);font-size:10px;background:rgba(10,9,9,.55)}
+.status b{color:var(--creamDim);font-weight:600}
+.zoom{width:90px;height:3px;border-radius:2px;background:var(--line2);position:relative}.zoom i{position:absolute;left:40%;top:-4px;width:10px;height:10px;border-radius:50%;background:var(--cream)}
+/* inspector */
+.tabs{display:flex;gap:2px;padding:6px;border-bottom:1px solid var(--line);background:var(--glass2)}
+.tab{flex:1;height:44px;border-radius:7px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--creamMute);font-size:9px;font-weight:600}
+.tab svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8}
+.tab.on{background:linear-gradient(180deg,rgba(176,36,58,.35),rgba(176,36,58,.1));color:var(--cream);box-shadow:inset 0 -2px 0 var(--crim2)}
+.pane{padding:10px}
+.sel-card{display:flex;align-items:center;gap:10px;padding:10px;border-radius:9px;background:linear-gradient(135deg,rgba(176,36,58,.28),rgba(30,25,25,.4));border:1px solid rgba(176,36,58,.4);margin-bottom:12px}
+.sel-card .ic{width:30px;height:30px;border-radius:7px;background:rgba(0,0,0,.35);display:grid;place-items:center}
+.sel-card .ic i{width:10px;height:10px;transform:rotate(45deg);background:var(--cream);box-shadow:0 0 10px rgba(255,200,200,.6)}
+.sel-card h3{font-size:13px;font-weight:700}.sel-card p{color:var(--creamDim);font-size:10px;margin-top:2px}
+.sec{margin-bottom:12px}
+.sec h4{display:flex;align-items:center;gap:6px;font-size:9px;letter-spacing:.16em;color:var(--crim2);font-weight:800;margin-bottom:7px}
+.sec h4::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(176,36,58,.5),transparent)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:5px}.g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}
+.g2 .btn,.g3 .btn{justify-content:center;height:26px;font-size:10.5px}
+.field{display:flex;align-items:center;gap:6px;height:26px;padding:0 8px;border-radius:6px;background:rgba(0,0,0,.28);border:1px solid var(--line);font-family:"JetBrains Mono",monospace;font-size:10px}
+.field b{font-family:Inter;color:var(--creamMute);font-size:9px;font-weight:700}
+.field.x b{color:#e0566a}.field.y b{color:#7fd18f}.field.z b{color:#6fa8ef}
+.ease{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.ec{height:46px;border-radius:7px;background:rgba(0,0,0,.28);border:1px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:9px;color:var(--creamDim);font-weight:600}
+.ec svg{width:34px;height:22px}
+.ec.on{border-color:var(--crim2);background:rgba(176,36,58,.2);color:var(--cream);box-shadow:0 0 12px rgba(176,36,58,.35)}
+.toggle{display:flex;align-items:center;justify-content:space-between;height:26px;color:var(--creamDim);font-weight:500}
+.sw2{width:28px;height:15px;border-radius:9px;background:rgba(241,233,219,.12);position:relative}
+.sw2 i{position:absolute;left:2px;top:2px;width:11px;height:11px;border-radius:50%;background:var(--creamDim)}
+.sw2.on{background:var(--crim)}.sw2.on i{left:15px;background:var(--cream)}
+.slider{height:26px;display:flex;align-items:center;gap:8px;color:var(--creamDim)}
+.slider .tr{flex:1;height:4px;border-radius:2px;background:rgba(241,233,219,.1);position:relative}
+.slider .tr::before{content:"";position:absolute;left:0;top:0;bottom:0;width:var(--v);border-radius:2px;background:linear-gradient(90deg,var(--crim),var(--crim2))}
+.slider .tr i{position:absolute;left:var(--v);top:-4px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--cream);box-shadow:0 0 0 2px var(--crim)}
+.slider span{font-family:"JetBrains Mono",monospace;font-size:10px;color:var(--cream);width:30px;text-align:right}
+.label{position:absolute;font-family:Inter;font-weight:700;font-size:12px;color:#fff;background:rgba(0,0,0,.55);padding:3px 8px;border-radius:5px}
+</style></head><body>
+<div class="floor"></div>
+
+<!-- onion ghost + rig -->
+<div class="rig ghost" style="left:560px;top:170px;opacity:.9">
+  <div style="left:28px;top:0;width:32px;height:30px"></div><div style="left:14px;top:34px;width:60px;height:62px"></div>
+  <div style="left:-12px;top:34px;width:24px;height:62px;transform:rotate(30deg);transform-origin:top"></div>
+  <div style="left:76px;top:34px;width:24px;height:62px"></div>
+  <div style="left:14px;top:98px;width:28px;height:64px"></div><div style="left:46px;top:98px;width:28px;height:64px"></div>
+</div>
+<div class="rig" style="left:620px;top:150px">
+  <div style="left:28px;top:0;width:32px;height:30px"></div><div style="left:14px;top:34px;width:60px;height:62px"></div>
+  <div class="sel" style="left:-14px;top:30px;width:24px;height:62px;transform:rotate(-55deg);transform-origin:top right"></div>
+  <div style="left:76px;top:34px;width:24px;height:62px"></div>
+  <div style="left:14px;top:98px;width:28px;height:64px"></div><div style="left:46px;top:98px;width:28px;height:64px;transform:rotate(-12deg);transform-origin:top"></div>
+  <div class="gz" style="left:-80px;top:4px;width:60px;background:#e0566a;"></div>
+  <div class="gz" style="left:-52px;top:-58px;width:4px;height:60px;background:#7fd18f"></div>
+  <div style="left:-64px;top:-14px;width:36px;height:36px;border-radius:50%;background:transparent;border:2px solid rgba(243,232,220,.6);box-shadow:none"></div>
+  <div style="left:-2px;top:170px;width:42px;height:6px;background:rgba(176,36,58,.75);border-radius:3px;box-shadow:0 0 10px rgba(229,56,80,.7)"></div>
+  <div style="left:46px;top:166px;width:42px;height:6px;background:rgba(176,36,58,.75);border-radius:3px;box-shadow:0 0 10px rgba(229,56,80,.7)"></div>
+</div>
+
+<!-- main window -->
+<div class="win grain" style="left:30px;top:498px;width:1225px;height:380px">
+  <div class="title">
+    <div class="logo"><i></i></div><div class="brand">KINETIC <b>ANIMATOR</b></div>
+    <div class="menu"><span>File</span><span>Edit</span><span class="on">Rig</span><span>Keys</span><span>Camera</span><span>Effects</span><span>View</span></div>
+    <div class="sp"></div>
+    <span style="color:var(--creamMute);font-size:10px">Slash_Combo.kin · saved</span>
+    <div class="wbtn">–</div><div class="wbtn x">×</div>
+  </div>
+  <div class="bar">
+    <div class="chip"><span class="dot"></span>Kinetic_R7 <small>R7 ▾</small></div>
+    <div class="btn">＋ Spawn</div><div class="btn">◎ Use Selected</div>
+    <div class="sp"></div>
+    <div class="trans"><div class="tb">⏮</div><div class="tb">◀</div><div class="tb play">▶</div><div class="tb">▶</div><div class="tb">⏭</div><div class="tb on">⟲</div></div>
+    <div class="time">00:01.24<span> / 02.00</span></div><div class="frame">F 37</div>
+    <div class="sp"></div>
+    <div class="seg"><span>0.5x</span><span class="on">1x</span><span>2x</span></div>
+    <div class="chip"><small>FPS</small>30</div>
+    <div class="btn red">⇪ Export</div>
+  </div>
+  <div class="body">
+    <div class="tracks">
+      <div class="thead">TRACKS <div class="search">⌕ filter</div></div>
+      <div class="row grp"><i>▾</i> SCENE</div>
+      <div class="row"><span class="sw" style="background:#d9a441"></span>Camera<span class="ind">◉</span></div>
+      <div class="row"><span class="sw" style="background:#dc5028"></span>Events<span class="ind">4</span></div>
+      <div class="row grp"><i>▾</i> BODY</div>
+      <div class="row"><span class="sw" style="background:#a89d93"></span>Torso<span class="ind">◉ 🔒</span></div>
+      <div class="row"><span class="sw" style="background:#a89d93"></span>Head<span class="ind">◉</span></div>
+      <div class="row sel"><span class="sw" style="background:#b0243a"></span>Right Arm<span class="ind">◉</span></div>
+      <div class="row"><span class="sw" style="background:#a89d93"></span>Left Arm<span class="ind">◉</span></div>
+      <div class="row"><span class="sw" style="background:#a89d93"></span>Right Leg<span class="ind">◉</span></div>
+      <div class="row grp"><i>▾</i> PROPS</div>
+      <div class="row"><span class="sw" style="background:#9a5ad8"></span>Pickaxe<span class="ind">◉</span></div>
+    </div>
+    <div class="lane">
+      <div class="ruler">
+        <span style="left:6px">0.0s</span><span style="left:246px">0.5s</span><span style="left:486px">1.0s</span><span style="left:726px">1.5s</span><span style="left:966px">2.0s</span>
+        <i style="left:0"></i><i style="left:120px"></i><i style="left:240px"></i><i style="left:360px"></i><i style="left:480px"></i><i style="left:600px"></i><i style="left:720px"></i><i style="left:840px"></i><i style="left:960px"></i>
+      </div>
+      <div class="head" style="left:640px"></div>
+      <div class="lrow grp"></div>
+      <div class="lrow"><div class="seg2" style="left:20px;width:560px"></div><div class="k e" style="left:15px"></div><div class="k e" style="left:575px"></div><div class="k e" style="left:895px"></div></div>
+      <div class="lrow"><div class="pill v" style="left:300px;width:110px">✦ Slash VFX</div><div class="pill a" style="left:420px;width:80px">♪ Swing</div><div class="pill p" style="left:640px;width:90px">⚓ Detach</div><div class="pill a" style="left:760px;width:80px">♪ Impact</div></div>
+      <div class="lrow grp"></div>
+      <div class="lrow"><div class="seg2" style="left:20px;width:880px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:336px"></div><div class="k sm" style="left:656px"></div><div class="k sm" style="left:896px"></div></div>
+      <div class="lrow"><div class="seg2" style="left:20px;width:480px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:496px"></div></div>
+      <div class="lrow sel"><div class="seg2 ease" style="left:20px;width:300px"></div><div class="seg2 ease" style="left:340px;width:280px"></div><div class="seg2" style="left:640px;width:260px"></div><div class="k" style="left:15px"></div><div class="k" style="left:335px"></div><div class="k s" style="left:635px"></div><div class="k" style="left:895px"></div></div>
+      <div class="lrow"><div class="seg2" style="left:20px;width:620px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:416px"></div><div class="k sm" style="left:636px"></div></div>
+      <div class="lrow"><div class="seg2" style="left:20px;width:880px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:896px"></div></div>
+      <div class="lrow grp"></div>
+      <div class="lrow"><div class="seg2" style="left:20px;width:620px"></div><div class="k sm" style="left:16px"></div><div class="k sm" style="left:336px"></div><div class="k sm" style="left:636px"></div></div>
+    </div>
+  </div>
+  <div class="status">
+    <span>◆ <b>Right Arm</b> · key at F 37 · Ease Out Quad</span><span>|</span><span>Drag a limb to pose · <b>K</b> to key · <b>Space</b> play</span>
+    <div class="sp"></div><span>zoom</span><div class="zoom"><i></i></div><span>⊟ Onion</span><span style="color:var(--crim2)">● Pin Feet</span>
+  </div>
+</div>
+
+<!-- inspector -->
+<div class="win grain" style="left:1275px;top:20px;width:300px;height:858px">
+  <div class="title"><div class="logo"><i></i></div><div class="brand" style="letter-spacing:.12em">INSPECTOR</div><div class="sp"></div><div class="wbtn">–</div><div class="wbtn x">×</div></div>
+  <div class="tabs">
+    <div class="tab on"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><path d="M12 8v7M7 11l5-2 5 2M9 21l3-6 3 6"/></svg>Pose</div>
+    <div class="tab"><svg viewBox="0 0 24 24"><path d="M12 3l7 9-7 9-7-9z"/></svg>Keys</div>
+    <div class="tab"><svg viewBox="0 0 24 24"><path d="M6 20h12M8 20c0-6 1-10 4-14M16 20c0-4-1-7-3-9"/></svg>Feet</div>
+    <div class="tab"><svg viewBox="0 0 24 24"><path d="M4 20l9-9M13 11l2-6 5 5-6 2"/></svg>Props</div>
+    <div class="tab"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/></svg>FX</div>
+    <div class="tab"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3"/></svg>Cam</div>
+  </div>
+  <div class="pane">
+    <div class="sel-card"><div class="ic"><i></i></div><div><h3>Right Arm</h3><p>Shoulder joint · keyed at F 37</p></div><div class="sp"></div><div class="btn cream" style="height:24px;font-size:10px">◆ Key</div></div>
+
+    <div class="sec"><h4>TRANSFORM</h4>
+      <div class="seg" style="margin-bottom:6px"><span class="on" style="flex:1;text-align:center">⟳ Rotate</span><span style="flex:1;text-align:center">✥ Move</span><span style="flex:1;text-align:center">⤳ IK</span></div>
+      <div class="g3" style="margin-bottom:5px"><div class="field x"><b>X</b>-55.0°</div><div class="field y"><b>Y</b>12.5°</div><div class="field z"><b>Z</b>0.0°</div></div>
+      <div class="g3"><div class="field x"><b>X</b>0.00</div><div class="field y"><b>Y</b>0.00</div><div class="field z"><b>Z</b>0.00</div></div>
+    </div>
+
+    <div class="sec"><h4>DRAGGING</h4>
+      <div class="toggle">Axes follow rig <div class="seg"><span class="on">Rig</span><span>Local</span></div></div>
+      <div class="toggle">Advanced plane drag <div class="sw2"><i></i></div></div>
+      <div class="toggle">Pin feet while posing <div class="sw2 on"><i></i></div></div>
+      <div class="slider" style="--v:30%">Snap<div class="tr"><i></i></div><span>15°</span></div>
+    </div>
+
+    <div class="sec"><h4>EASING</h4>
+      <div class="ease">
+        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20L32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Linear</div>
+        <div class="ec on"><svg viewBox="0 0 34 22"><path d="M2 20C14 20 20 2 32 2" stroke="#f3e8dc" stroke-width="2" fill="none"/></svg>Quad</div>
+        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C22 20 12 2 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Cubic</div>
+        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C8 2 12 -2 16 8S24 4 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Elastic</div>
+        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C10 20 14 0 22 4S28 2 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Back</div>
+        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20Q8 4 12 14Q18 2 22 8Q28 2 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Bounce</div>
+        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20H17V2H32" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Constant</div>
+        <div class="ec"><svg viewBox="0 0 34 22"><path d="M2 20C2 6 32 16 32 2" stroke="#a89d93" stroke-width="2" fill="none"/></svg>Sine</div>
+      </div>
+      <div class="seg" style="margin-top:6px"><span style="flex:1;text-align:center">In</span><span class="on" style="flex:1;text-align:center">Out</span><span style="flex:1;text-align:center">In/Out</span></div>
+    </div>
+
+    <div class="sec"><h4>MIRROR</h4>
+      <div class="g2"><div class="btn">⧉ Copy</div><div class="btn">⎘ Paste</div><div class="btn">⇆ Flip Pose</div><div class="btn">L → R</div></div>
+    </div>
+
+    <div class="sec"><h4>ONION SKIN</h4>
+      <div class="toggle">Show ghosts <div class="sw2 on"><i></i></div></div>
+      <div class="slider" style="--v:40%">Frames<div class="tr"><i></i></div><span>2</span></div>
+      <div class="toggle">Colour <div style="display:flex;gap:5px"><span class="sw" style="width:16px;height:16px;border-radius:4px;background:#b0243a;box-shadow:0 0 0 2px #f3e8dc"></span><span class="sw" style="width:16px;height:16px;border-radius:4px;background:#4a8fdc"></span><span class="sw" style="width:16px;height:16px;border-radius:4px;background:#e5c07b"></span></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="label" style="left:640px;top:120px">Kinetic_R7</div>
+</body></html>

@@ -6,9 +6,9 @@ local new = Ui.new
 local Timeline = {}
 Timeline.__index = Timeline
 
-local NAME_W = 150
-local ROW_H = 17
-local RULER_H = 20
+local NAME_W = 168
+local ROW_H = 22
+local RULER_H = 22
 
 local eventColors = {
 	vfx = Color3.fromRGB(220, 80, 40),
@@ -55,7 +55,7 @@ function Timeline.new(parent, ctx)
 		Size = UDim2.fromOffset(NAME_W, RULER_H),
 		Text = "TRACKS",
 		TextColor3 = Theme.creamMute,
-		TextSize = 10,
+		TextSize = 12,
 		FontFace = Theme.fontBold,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Parent = self.frame,
@@ -235,10 +235,10 @@ function Timeline:drawRuler(length)
 			new("TextLabel", {
 				BackgroundTransparency = 1,
 				Position = UDim2.new(x, 4, 0, 2),
-				Size = UDim2.fromOffset(40, 11),
+				Size = UDim2.fromOffset(44, 13),
 				Text = string.format("%.1fs", t),
 				TextColor3 = Theme.creamMute,
-				TextSize = 10,
+				TextSize = 12,
 				FontFace = Theme.mono,
 				TextXAlignment = Enum.TextXAlignment.Left,
 				Parent = self.ruler,
@@ -304,7 +304,7 @@ function Timeline:eventPill(lane, e, length, st)
 		AutomaticSize = Enum.AutomaticSize.X,
 		Text = (eventIcons[e.kind] or "•") .. " " .. tostring(e.name),
 		TextColor3 = Color3.new(1, 1, 1),
-		TextSize = 10,
+		TextSize = 12,
 		FontFace = Theme.fontBold,
 		ZIndex = 3,
 	}, {
@@ -327,7 +327,7 @@ function Timeline:keyDiamond(lane, key, length, st, laneSel)
 	local isSel = st.selKey == key
 	local isCam = lane.id == "@camera"
 	local isVis = lane.id:sub(1, 5) == "@vis:"
-	local size = (isSel or laneSel) and 10 or 7
+	local size = (isSel or laneSel) and 12 or 9
 	local color = laneSel and Theme.cream or Theme.creamDim
 	if isVis then
 		color = Theme.tag.prop
@@ -421,7 +421,7 @@ function Timeline:rebuild()
 			RichText = true,
 			Text = string.format('<font color="#B0243A">%s</font>  %s', closed and "▸" or "▾", group.name),
 			TextColor3 = Theme.creamMute,
-			TextSize = 10,
+			TextSize = 12,
 			FontFace = Theme.fontBold,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Parent = gRow,
@@ -432,7 +432,7 @@ function Timeline:rebuild()
 				Size = UDim2.new(0, NAME_W - 10, 1, 0),
 				Text = tostring(#group.lanes),
 				TextColor3 = Theme.creamMute,
-				TextSize = 10,
+				TextSize = 12,
 				FontFace = Theme.font,
 				TextXAlignment = Enum.TextXAlignment.Right,
 				Parent = gRow,
@@ -475,11 +475,11 @@ function Timeline:rebuild()
 				TextXAlignment = Enum.TextXAlignment.Left,
 				TextTruncate = Enum.TextTruncate.AtEnd,
 				TextColor3 = selected and Theme.cream or Theme.creamDim,
-				TextSize = 12,
+				TextSize = 14,
 				FontFace = selected and Theme.fontSemi or Theme.font,
 				Parent = row,
 			}, {
-				new("UIPadding", { PaddingLeft = UDim.new(0, 24), PaddingRight = UDim.new(0, 6) }),
+				new("UIPadding", { PaddingLeft = UDim.new(0, 28), PaddingRight = UDim.new(0, 6) }),
 				new("UIGradient", {
 					Transparency = NumberSequence.new({
 						NumberSequenceKeypoint.new(0, 0),
@@ -491,8 +491,8 @@ function Timeline:rebuild()
 				BackgroundColor3 = selected and Theme.crimson2 or lane.tag,
 				BorderSizePixel = 0,
 				AnchorPoint = Vector2.new(0, 0.5),
-				Position = UDim2.new(0, -14, 0.5, 0),
-				Size = UDim2.fromOffset(7, 7),
+				Position = UDim2.new(0, -17, 0.5, 0),
+				Size = UDim2.fromOffset(9, 9),
 				Parent = nameBtn,
 			}, { Ui.corner(2) })
 			if selected then

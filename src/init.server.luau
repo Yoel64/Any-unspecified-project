@@ -50,7 +50,7 @@ local animWin = Window.new(plugin, "KineticAnimator", "KINETIC", {
 	accent = "ANIMATOR",
 	minSize = Vector2.new(640, 170),
 	size = function(vp)
-		return Vector2.new(math.min(980, vp.X - 60), 272)
+		return Vector2.new(math.min(980, vp.X - 60), 330)
 	end,
 	pos = function(vp, size)
 		return Vector2.new((vp.X - size.X) / 2, vp.Y - size.Y - 16)

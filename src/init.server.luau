@@ -17,6 +17,7 @@ local Onion = require(script.Onion)
 local Pose = require(script.Pose)
 local Effects = require(script.Effects)
 local Props = require(script.Props)
+local Feet = require(script.Feet)
 local KineticPlayer = require(script.KineticPlayer)
 local StarterPack = game:GetService("StarterPack")
 
@@ -70,6 +71,7 @@ local state = {
 	sfxCustom = "",
 	sfxVol = 0.5,
 	attachTarget = "Right Hand",
+	showPlates = true,
 	shakeStrength = 1,
 }
 
@@ -186,6 +188,26 @@ local function applyCamera()
 	end
 end
 
+local plateFolder = Instance.new("Folder")
+plateFolder.Name = "KineticPlates"
+plateFolder.Archivable = false
+
+local function drawPlates(pose)
+	local show = state.showPlates and state.rig ~= nil and #Feet.list(state) > 0
+	plateFolder.Parent = show and workspace.CurrentCamera or nil
+	if show then
+		Feet.drawPlates(state, plateFolder, pose, true)
+	end
+end
+
+local function motorPose()
+	local pose = {}
+	for _, j in state.joints do
+		pose[j.name] = j.motor.Transform
+	end
+	return pose
+end
+
 local function applyPose()
 	if not state.rig then
 		return
@@ -197,6 +219,19 @@ local function applyPose()
 	Props.applyLook(state, state.time)
 	applyCamera()
 	onion:update(state)
+	if not state.playing then
+		drawPlates(pose)
+	end
+end
+
+-- which foot (if any) the selected joint belongs to
+local function footOf(name)
+	for _, def in Feet.list(state) do
+		if name == def.foot or name == def.lower or name == def.upper then
+			return def.foot
+		end
+	end
+	return nil
 end
 
 local function refreshAll()
@@ -379,6 +414,32 @@ gizmo.onCommit = function()
 		ikChain = nil
 		return
 	end
+	if state.rig and Feet.active(state.anim) and state.selJoint then
+		local dragged = footOf(state.selJoint)
+		local names = { state.selJoint }
+		for _, def in Feet.list(state) do
+			for _, n in { def.upper, def.lower, def.foot } do
+				if n and n ~= state.selJoint then
+					table.insert(names, n)
+				end
+			end
+		end
+		if ikChain then
+			for _, j in ikChain do
+				table.insert(names, j.name)
+			end
+			ikChain = nil
+		end
+		local plant = dragged and Feet.plantAt(state.anim, dragged, state.time)
+		if plant then
+			local fw = Feet.footWorld(state, motorPose(), dragged)
+			commit("Move Plant", function()
+				plant.c = { fw:GetComponents() }
+			end)
+		end
+		keyJoints("Pose", names)
+		return
+	end
 	if ikChain then
 		local names = {}
 		for _, j in ikChain do
@@ -444,6 +505,19 @@ end
 gizmo.onChange = function()
 	if state.playing then
 		play(false)
+	end
+	if state.rig and Feet.active(state.anim) then
+		local pose = motorPose()
+		Feet.apply(state, pose, state.time, footOf(state.selJoint))
+		for _, def in Feet.list(state) do
+			for _, n in { def.upper, def.lower, def.foot } do
+				local j = n and state.jointByName[n]
+				if j then
+					j.motor.Transform = pose[n]
+				end
+			end
+		end
+		drawPlates(pose)
 	end
 end
 
@@ -869,8 +943,96 @@ Ui.button("Right > Left", "ghost", "copy the right side onto the left side", fun
 	doMirror("RtoL", "Mirror R>L")
 end).Parent = mirrorRow
 
+-- feet
+local feetSec = Ui.section("Feet", inspector, 4)
+infoLabel(feetSec, "plant = foot stays put, leg bends to follow", 0)
+local feetRow = Ui.row(feetSec, 1)
+local groundBtn, platesBtn
+local function togglePlant(side)
+	if not state.rig then
+		return
+	end
+	local def
+	for _, d in Feet.list(state) do
+		if d.side == side then
+			def = d
+		end
+	end
+	if not def then
+		flash("this rig has no legs i can plant")
+		return
+	end
+	local planted = Feet.plantAt(state.anim, def.foot, state.time)
+	if planted then
+		commit("Lift " .. side, function()
+			AnimData.addEvent(state.anim, { t = state.time, kind = "plant", foot = def.foot, on = false, name = "lift " .. side })
+		end)
+		flash(side .. " foot lifted from here on")
+	else
+		local pose = Props.poseAt(state, state.time)
+		local target = Feet.flatten(state, def, Feet.footWorld(state, pose, def.foot))
+		commit("Plant " .. side, function()
+			AnimData.addEvent(state.anim, {
+				t = state.time,
+				kind = "plant",
+				foot = def.foot,
+				on = true,
+				c = { target:GetComponents() },
+				name = "plant " .. side,
+			})
+		end)
+		flash(side .. " foot planted. move the body and it stays put")
+	end
+end
+Ui.button("Plant L", "primary", "plant / lift the left foot from the playhead on", function()
+	togglePlant("L")
+end).Parent = feetRow
+Ui.button("Plant R", "primary", "plant / lift the right foot from the playhead on", function()
+	togglePlant("R")
+end).Parent = feetRow
+groundBtn = Ui.button("Ground", "ghost", "feet can't go through the floor", function()
+	commit("Ground", function()
+		state.anim.ground = not state.anim.ground
+	end)
+end)
+groundBtn.Parent = feetRow
+platesBtn = Ui.button("Plates", "ghost", "show the foot plates + floor", function()
+	state.showPlates = not state.showPlates
+	Ui.setActive(platesBtn, state.showPlates)
+	applyPose()
+end)
+platesBtn.Parent = feetRow
+Ui.setActive(platesBtn, true)
+local floorBox = Ui.textbox("floor", "floor height (studs from the root). blank = auto from the rest pose", function(text)
+	if not state.rig then
+		return
+	end
+	commit("Floor", function()
+		state.anim.floor = tonumber(text)
+	end)
+end)
+floorBox.Parent = feetRow
+Ui.button("Floor Here", "ghost", "set the floor to the lowest foot right now", function()
+	if not state.rig then
+		return
+	end
+	local pose = motorPose()
+	local m = math.huge
+	for _, def in Feet.list(state) do
+		local fw = Feet.footWorld(state, pose, def.foot)
+		if fw then
+			m = math.min(m, Feet.lowestY(fw, state.jointByName[def.foot].part1.Size))
+		end
+	end
+	if m ~= math.huge then
+		commit("Floor", function()
+			state.anim.floor = m
+		end)
+	end
+end).Parent = feetRow
+
 -- onion skin
-local onionSec = Ui.section("Onion Skin", inspector, 5)
+local onionSec = Ui.section("Onion Skin", inspector, 6)
 local onionRow = Ui.row(onionSec, 1)
 local onionBtn
 local function rebuildOnion()
@@ -934,7 +1096,7 @@ Ui.dropdown({ "Light", "Medium", "Strong" }, "Medium", "how visible the ghosts a
 end).Parent = onionRow
 
 -- camera
-local camSec = Ui.section("Camera", inspector, 6)
+local camSec = Ui.section("Camera", inspector, 7)
 infoLabel(camSec, "line up the viewport, then Key Camera", 0)
 local camRow = Ui.row(camSec, 1)
 local camViewBtn
@@ -965,7 +1127,7 @@ end)
 camViewBtn.Parent = camRow
 
 -- vfx
-local vfxSec = Ui.section("VFX", inspector, 7)
+local vfxSec = Ui.section("VFX", inspector, 8)
 infoLabel(vfxSec, "attaches to the selected joint (or root)", 0)
 local vfxRow = Ui.row(vfxSec, 1)
 Ui.dropdown(Effects.presetNames, state.vfxPreset, "built in effect to add", function(v)
@@ -1057,7 +1219,7 @@ Ui.textbox("texture id", "retexture the selected effect (use your uploaded Kenne
 end).Parent = vfxRow
 
 -- sfx
-local sfxSec = Ui.section("SFX", inspector, 8)
+local sfxSec = Ui.section("SFX", inspector, 9)
 local sfxRow = Ui.row(sfxSec, 1)
 Ui.dropdown(Effects.soundNames, state.sfxName, "built in sound to add", function(v)
 	state.sfxName = v
@@ -1119,7 +1281,7 @@ Ui.button("Add Selected Sound", "accent", "select any Sound (drag one from the T
 end).Parent = sfxRow
 
 -- props
-local propSec = Ui.section("Props & Tools", inspector, 4)
+local propSec = Ui.section("Props & Tools", inspector, 5)
 infoLabel(propSec, "tools / models that move with the animation", 0)
 local propRow = Ui.row(propSec, 1)
 local function selectedProp()
@@ -1253,7 +1415,7 @@ Ui.button("Key Look", "ghost", "key the prop's scale + transparency at the playh
 end).Parent = propRow
 
 -- markers + shake
-local evSec = Ui.section("Markers & Shake", inspector, 9)
+local evSec = Ui.section("Markers & Shake", inspector, 10)
 infoLabel(evSec, "markers call your game code on that frame", 0)
 local evRow = Ui.row(evSec, 1)
 local markerBox = Ui.textbox("Hit", "marker name your scripts listen for (onMarker)")
@@ -1283,7 +1445,7 @@ Ui.button("Add Shake", "primary", "camera shake at the playhead (players see it 
 end).Parent = evRow
 
 -- editor for whatever event key is selected
-local selSec = Ui.section("Selected Event", inspector, 10)
+local selSec = Ui.section("Selected Event", inspector, 11)
 local selBody = new("Frame", {
 	BackgroundTransparency = 1,
 	Size = UDim2.new(1, 0, 0, 0),
@@ -1368,6 +1530,8 @@ local function showEvent()
 		end, 1)
 	elseif e.kind == "attach" then
 		infoLabel(selBody, e.to ~= "" and ("sticks to " .. e.to) or "free from here", 1)
+	elseif e.kind == "plant" then
+		infoLabel(selBody, e.on and (e.foot .. " planted from here") or (e.foot .. " lifted from here"), 1)
 	end
 	if e.part and e.kind ~= "attach" then
 		Ui.field(selBody, "On part", e.part, "which part it plays on", function(text)
@@ -1393,7 +1557,7 @@ end
 selSec.Visible = false
 
 -- animation settings
-local animSec = Ui.section("Animation", inspector, 11)
+local animSec = Ui.section("Animation", inspector, 12)
 local animRow = Ui.row(animSec, 1)
 local loopBtn
 loopBtn = Ui.button("Loop", "ghost", "does the exported animation loop", function()
@@ -1443,6 +1607,10 @@ refreshInspector = function()
 	setStyleText(useKey and key.style or state.defStyle)
 	setDirText(useKey and key.dir or state.defDir)
 	Ui.setActive(loopBtn, state.anim.loop)
+	Ui.setActive(groundBtn, state.anim.ground == true)
+	if not floorBox:IsFocused() then
+		floorBox.Text = state.anim.floor and string.format("%.2f", state.anim.floor) or ""
+	end
 	setPrioText(state.anim.priority)
 	if not idBox:IsFocused() then
 		idBox.Text = state.anim.animId or ""
@@ -1531,6 +1699,7 @@ animWidget:GetPropertyChangedSignal("Enabled"):Connect(function()
 		resetRig()
 		gizmo:set(nil)
 		onion:clear()
+		plateFolder.Parent = nil
 		if state.camView and state.savedCam then
 			workspace.CurrentCamera.CFrame = state.savedCam.cf
 			workspace.CurrentCamera.FieldOfView = state.savedCam.fov
@@ -1549,6 +1718,7 @@ toolsButton:SetActive(toolsWidget.Enabled)
 
 plugin.Unloading:Connect(function()
 	stopLoop()
+	plateFolder:Destroy()
 	resetRig()
 	onion:clear()
 	gizmo:destroy()

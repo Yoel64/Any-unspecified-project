@@ -16,6 +16,7 @@ local eventColors = {
 	attach = Color3.fromRGB(241, 233, 219),
 	marker = Color3.fromRGB(110, 200, 150),
 	shake = Color3.fromRGB(255, 130, 50),
+	plant = Color3.fromRGB(80, 190, 200),
 }
 
 -- ctx: getState, scrub(t), selectJoint(name), selectKey(lane, key), moveKey(lane, key, t, final), deleteKey(lane, key)
@@ -170,11 +171,11 @@ function Timeline:keyButton(lane, key, length, st)
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(8, 8),
 		Position = UDim2.new(key.t / length, -4, 0.5, -4),
-		Rotation = ((isEvent and key.kind ~= "attach") or key.style == "Constant") and 0 or 45,
+		Rotation = ((isEvent and key.kind ~= "attach" and key.kind ~= "plant") or key.style == "Constant") and 0 or 45,
 		ZIndex = 3,
 	}, {
 		Ui.stroke(isSel and Theme.redHint or Theme.cream, isSel and 0 or 0.65),
-		(isEvent and key.kind ~= "attach") and Ui.corner(4) or nil,
+		(isEvent and key.kind ~= "attach" and key.kind ~= "plant") and Ui.corner(4) or nil,
 	})
 	local info
 	if isEvent then

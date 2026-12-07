@@ -1,6 +1,7 @@
 local AnimData = require(script.Parent.AnimData)
 local Rig = require(script.Parent.Rig)
 local Props = require(script.Parent.Props)
+local Feet = require(script.Parent.Feet)
 
 local Exporter = {}
 local BAKE_FPS = 60
@@ -126,9 +127,22 @@ function Exporter.build(state)
 		parentOf[j.name] = j.parent
 	end
 	local tracks = {}
-	for joint, track in anim.tracks do
-		if parentOf[joint] and not anim.props[joint] then
-			tracks[joint] = bakeTrack(track)
+	if Feet.active(anim) then
+		-- planted feet change the legs every frame so bake the whole body
+		for _, t in frames(anim) do
+			local pose = Props.poseAt(state, t)
+			for _, j in state.joints do
+				if not anim.props[j.name] then
+					tracks[j.name] = tracks[j.name] or {}
+					table.insert(tracks[j.name], { t = r(t), cf = pose[j.name], style = Enum.PoseEasingStyle.Linear })
+				end
+			end
+		end
+	else
+		for joint, track in anim.tracks do
+			if parentOf[joint] and not anim.props[joint] then
+				tracks[joint] = bakeTrack(track)
+			end
 		end
 	end
 	bakeProps(state, tracks, parentOf, state.root.Name)

@@ -1,5 +1,6 @@
 local AnimData = require(script.Parent.AnimData)
 local Rig = require(script.Parent.Rig)
+local Feet = require(script.Parent.Feet)
 
 local Props = {}
 
@@ -35,6 +36,7 @@ function Props.poseAt(state, t)
 	for _, j in state.joints do
 		pose[j.name] = AnimData.sample(anim.tracks[j.name], t) or CFrame.identity
 	end
+	Feet.apply(state, pose, t)
 	if next(anim.props) == nil then
 		return pose
 	end

@@ -1,4 +1,4 @@
-<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Item class="Script" referent="RBX15"><Properties><string name="Name">KineticAnimator</string><ProtectedString name="Source"><![CDATA[local ChangeHistoryService = game:GetService("ChangeHistoryService")
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Item class="Script" referent="RBX16"><Properties><string name="Name">KineticAnimator</string><ProtectedString name="Source"><![CDATA[local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local Selection = game:GetService("Selection")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,6 +17,7 @@ local Onion = require(script.Onion)
 local Pose = require(script.Pose)
 local Effects = require(script.Effects)
 local Props = require(script.Props)
+local Feet = require(script.Feet)
 local KineticPlayer = require(script.KineticPlayer)
 local StarterPack = game:GetService("StarterPack")
 
@@ -70,6 +71,7 @@ local state = {
 	sfxCustom = "",
 	sfxVol = 0.5,
 	attachTarget = "Right Hand",
+	showPlates = true,
 	shakeStrength = 1,
 }
 
@@ -186,6 +188,26 @@ local function applyCamera()
 	end
 end
 
+local plateFolder = Instance.new("Folder")
+plateFolder.Name = "KineticPlates"
+plateFolder.Archivable = false
+
+local function drawPlates(pose)
+	local show = state.showPlates and state.rig ~= nil and #Feet.list(state) > 0
+	plateFolder.Parent = show and workspace.CurrentCamera or nil
+	if show then
+		Feet.drawPlates(state, plateFolder, pose, true)
+	end
+end
+
+local function motorPose()
+	local pose = {}
+	for _, j in state.joints do
+		pose[j.name] = j.motor.Transform
+	end
+	return pose
+end
+
 local function applyPose()
 	if not state.rig then
 		return
@@ -197,6 +219,19 @@ local function applyPose()
 	Props.applyLook(state, state.time)
 	applyCamera()
 	onion:update(state)
+	if not state.playing then
+		drawPlates(pose)
+	end
+end
+
+-- which foot (if any) the selected joint belongs to
+local function footOf(name)
+	for _, def in Feet.list(state) do
+		if name == def.foot or name == def.lower or name == def.upper then
+			return def.foot
+		end
+	end
+	return nil
 end
 
 local function refreshAll()
@@ -379,6 +414,32 @@ gizmo.onCommit = function()
 		ikChain = nil
 		return
 	end
+	if state.rig and Feet.active(state.anim) and state.selJoint then
+		local dragged = footOf(state.selJoint)
+		local names = { state.selJoint }
+		for _, def in Feet.list(state) do
+			for _, n in { def.upper, def.lower, def.foot } do
+				if n and n ~= state.selJoint then
+					table.insert(names, n)
+				end
+			end
+		end
+		if ikChain then
+			for _, j in ikChain do
+				table.insert(names, j.name)
+			end
+			ikChain = nil
+		end
+		local plant = dragged and Feet.plantAt(state.anim, dragged, state.time)
+		if plant then
+			local fw = Feet.footWorld(state, motorPose(), dragged)
+			commit("Move Plant", function()
+				plant.c = { fw:GetComponents() }
+			end)
+		end
+		keyJoints("Pose", names)
+		return
+	end
 	if ikChain then
 		local names = {}
 		for _, j in ikChain do
@@ -444,6 +505,19 @@ end
 gizmo.onChange = function()
 	if state.playing then
 		play(false)
+	end
+	if state.rig and Feet.active(state.anim) then
+		local pose = motorPose()
+		Feet.apply(state, pose, state.time, footOf(state.selJoint))
+		for _, def in Feet.list(state) do
+			for _, n in { def.upper, def.lower, def.foot } do
+				local j = n and state.jointByName[n]
+				if j then
+					j.motor.Transform = pose[n]
+				end
+			end
+		end
+		drawPlates(pose)
 	end
 end
 
@@ -869,8 +943,96 @@ Ui.button("Right > Left", "ghost", "copy the right side onto the left side", fun
 	doMirror("RtoL", "Mirror R>L")
 end).Parent = mirrorRow
 
+-- feet
+local feetSec = Ui.section("Feet", inspector, 4)
+infoLabel(feetSec, "plant = foot stays put, leg bends to follow", 0)
+local feetRow = Ui.row(feetSec, 1)
+local groundBtn, platesBtn
+local function togglePlant(side)
+	if not state.rig then
+		return
+	end
+	local def
+	for _, d in Feet.list(state) do
+		if d.side == side then
+			def = d
+		end
+	end
+	if not def then
+		flash("this rig has no legs i can plant")
+		return
+	end
+	local planted = Feet.plantAt(state.anim, def.foot, state.time)
+	if planted then
+		commit("Lift " .. side, function()
+			AnimData.addEvent(state.anim, { t = state.time, kind = "plant", foot = def.foot, on = false, name = "lift " .. side })
+		end)
+		flash(side .. " foot lifted from here on")
+	else
+		local pose = Props.poseAt(state, state.time)
+		local target = Feet.flatten(state, def, Feet.footWorld(state, pose, def.foot))
+		commit("Plant " .. side, function()
+			AnimData.addEvent(state.anim, {
+				t = state.time,
+				kind = "plant",
+				foot = def.foot,
+				on = true,
+				c = { target:GetComponents() },
+				name = "plant " .. side,
+			})
+		end)
+		flash(side .. " foot planted. move the body and it stays put")
+	end
+end
+Ui.button("Plant L", "primary", "plant / lift the left foot from the playhead on", function()
+	togglePlant("L")
+end).Parent = feetRow
+Ui.button("Plant R", "primary", "plant / lift the right foot from the playhead on", function()
+	togglePlant("R")
+end).Parent = feetRow
+groundBtn = Ui.button("Ground", "ghost", "feet can't go through the floor", function()
+	commit("Ground", function()
+		state.anim.ground = not state.anim.ground
+	end)
+end)
+groundBtn.Parent = feetRow
+platesBtn = Ui.button("Plates", "ghost", "show the foot plates + floor", function()
+	state.showPlates = not state.showPlates
+	Ui.setActive(platesBtn, state.showPlates)
+	applyPose()
+end)
+platesBtn.Parent = feetRow
+Ui.setActive(platesBtn, true)
+local floorBox = Ui.textbox("floor", "floor height (studs from the root). blank = auto from the rest pose", function(text)
+	if not state.rig then
+		return
+	end
+	commit("Floor", function()
+		state.anim.floor = tonumber(text)
+	end)
+end)
+floorBox.Parent = feetRow
+Ui.button("Floor Here", "ghost", "set the floor to the lowest foot right now", function()
+	if not state.rig then
+		return
+	end
+	local pose = motorPose()
+	local m = math.huge
+	for _, def in Feet.list(state) do
+		local fw = Feet.footWorld(state, pose, def.foot)
+		if fw then
+			m = math.min(m, Feet.lowestY(fw, state.jointByName[def.foot].part1.Size))
+		end
+	end
+	if m ~= math.huge then
+		commit("Floor", function()
+			state.anim.floor = m
+		end)
+	end
+end).Parent = feetRow
+
 -- onion skin
-local onionSec = Ui.section("Onion Skin", inspector, 5)
+local onionSec = Ui.section("Onion Skin", inspector, 6)
 local onionRow = Ui.row(onionSec, 1)
 local onionBtn
 local function rebuildOnion()
@@ -934,7 +1096,7 @@ Ui.dropdown({ "Light", "Medium", "Strong" }, "Medium", "how visible the ghosts a
 end).Parent = onionRow
 
 -- camera
-local camSec = Ui.section("Camera", inspector, 6)
+local camSec = Ui.section("Camera", inspector, 7)
 infoLabel(camSec, "line up the viewport, then Key Camera", 0)
 local camRow = Ui.row(camSec, 1)
 local camViewBtn
@@ -965,7 +1127,7 @@ end)
 camViewBtn.Parent = camRow
 
 -- vfx
-local vfxSec = Ui.section("VFX", inspector, 7)
+local vfxSec = Ui.section("VFX", inspector, 8)
 infoLabel(vfxSec, "attaches to the selected joint (or root)", 0)
 local vfxRow = Ui.row(vfxSec, 1)
 Ui.dropdown(Effects.presetNames, state.vfxPreset, "built in effect to add", function(v)
@@ -1057,7 +1219,7 @@ Ui.textbox("texture id", "retexture the selected effect (use your uploaded Kenne
 end).Parent = vfxRow
 
 -- sfx
-local sfxSec = Ui.section("SFX", inspector, 8)
+local sfxSec = Ui.section("SFX", inspector, 9)
 local sfxRow = Ui.row(sfxSec, 1)
 Ui.dropdown(Effects.soundNames, state.sfxName, "built in sound to add", function(v)
 	state.sfxName = v
@@ -1119,7 +1281,7 @@ Ui.button("Add Selected Sound", "accent", "select any Sound (drag one from the T
 end).Parent = sfxRow
 
 -- props
-local propSec = Ui.section("Props & Tools", inspector, 4)
+local propSec = Ui.section("Props & Tools", inspector, 5)
 infoLabel(propSec, "tools / models that move with the animation", 0)
 local propRow = Ui.row(propSec, 1)
 local function selectedProp()
@@ -1253,7 +1415,7 @@ Ui.button("Key Look", "ghost", "key the prop's scale + transparency at the playh
 end).Parent = propRow
 
 -- markers + shake
-local evSec = Ui.section("Markers & Shake", inspector, 9)
+local evSec = Ui.section("Markers & Shake", inspector, 10)
 infoLabel(evSec, "markers call your game code on that frame", 0)
 local evRow = Ui.row(evSec, 1)
 local markerBox = Ui.textbox("Hit", "marker name your scripts listen for (onMarker)")
@@ -1283,7 +1445,7 @@ Ui.button("Add Shake", "primary", "camera shake at the playhead (players see it 
 end).Parent = evRow
 
 -- editor for whatever event key is selected
-local selSec = Ui.section("Selected Event", inspector, 10)
+local selSec = Ui.section("Selected Event", inspector, 11)
 local selBody = new("Frame", {
 	BackgroundTransparency = 1,
 	Size = UDim2.new(1, 0, 0, 0),
@@ -1368,6 +1530,8 @@ local function showEvent()
 		end, 1)
 	elseif e.kind == "attach" then
 		infoLabel(selBody, e.to ~= "" and ("sticks to " .. e.to) or "free from here", 1)
+	elseif e.kind == "plant" then
+		infoLabel(selBody, e.on and (e.foot .. " planted from here") or (e.foot .. " lifted from here"), 1)
 	end
 	if e.part and e.kind ~= "attach" then
 		Ui.field(selBody, "On part", e.part, "which part it plays on", function(text)
@@ -1393,7 +1557,7 @@ end
 selSec.Visible = false
 
 -- animation settings
-local animSec = Ui.section("Animation", inspector, 11)
+local animSec = Ui.section("Animation", inspector, 12)
 local animRow = Ui.row(animSec, 1)
 local loopBtn
 loopBtn = Ui.button("Loop", "ghost", "does the exported animation loop", function()
@@ -1443,6 +1607,10 @@ refreshInspector = function()
 	setStyleText(useKey and key.style or state.defStyle)
 	setDirText(useKey and key.dir or state.defDir)
 	Ui.setActive(loopBtn, state.anim.loop)
+	Ui.setActive(groundBtn, state.anim.ground == true)
+	if not floorBox:IsFocused() then
+		floorBox.Text = state.anim.floor and string.format("%.2f", state.anim.floor) or ""
+	end
 	setPrioText(state.anim.priority)
 	if not idBox:IsFocused() then
 		idBox.Text = state.anim.animId or ""
@@ -1531,6 +1699,7 @@ animWidget:GetPropertyChangedSignal("Enabled"):Connect(function()
 		resetRig()
 		gizmo:set(nil)
 		onion:clear()
+		plateFolder.Parent = nil
 		if state.camView and state.savedCam then
 			workspace.CurrentCamera.CFrame = state.savedCam.cf
 			workspace.CurrentCamera.FieldOfView = state.savedCam.fov
@@ -1549,6 +1718,7 @@ toolsButton:SetActive(toolsWidget.Enabled)
 
 plugin.Unloading:Connect(function()
 	stopLoop()
+	plateFolder:Destroy()
 	resetRig()
 	onion:clear()
 	gizmo:destroy()
@@ -1718,6 +1888,8 @@ function AnimData.encode(anim)
 		loop = anim.loop,
 		priority = anim.priority,
 		animId = anim.animId,
+		ground = anim.ground,
+		floor = anim.floor,
 		tracks = {},
 		events = anim.events,
 		props = {},
@@ -1750,6 +1922,8 @@ function AnimData.decode(str)
 	anim.loop = data.loop ~= false
 	anim.priority = data.priority or anim.priority
 	anim.animId = data.animId or ""
+	anim.ground = data.ground == true
+	anim.floor = type(data.floor) == "number" and data.floor or nil
 	if type(data.props) == "table" then
 		for name, p in data.props do
 			local vis = {}
@@ -2007,6 +2181,7 @@ return Effects
 ]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX4"><Properties><string name="Name">Exporter</string><ProtectedString name="Source"><![CDATA[local AnimData = require(script.Parent.AnimData)
 local Rig = require(script.Parent.Rig)
 local Props = require(script.Parent.Props)
+local Feet = require(script.Parent.Feet)
 
 local Exporter = {}
 local BAKE_FPS = 60
@@ -2132,9 +2307,22 @@ function Exporter.build(state)
 		parentOf[j.name] = j.parent
 	end
 	local tracks = {}
-	for joint, track in anim.tracks do
-		if parentOf[joint] and not anim.props[joint] then
-			tracks[joint] = bakeTrack(track)
+	if Feet.active(anim) then
+		-- planted feet change the legs every frame so bake the whole body
+		for _, t in frames(anim) do
+			local pose = Props.poseAt(state, t)
+			for _, j in state.joints do
+				if not anim.props[j.name] then
+					tracks[j.name] = tracks[j.name] or {}
+					table.insert(tracks[j.name], { t = r(t), cf = pose[j.name], style = Enum.PoseEasingStyle.Linear })
+				end
+			end
+		end
+	else
+		for joint, track in anim.tracks do
+			if parentOf[joint] and not anim.props[joint] then
+				tracks[joint] = bakeTrack(track)
+			end
 		end
 	end
 	bakeProps(state, tracks, parentOf, state.root.Name)
@@ -2172,7 +2360,282 @@ function Exporter.buildR6(state)
 end
 
 return Exporter
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX5"><Properties><string name="Name">Gizmo</string><ProtectedString name="Source"><![CDATA[local CoreGui = game:GetService("CoreGui")
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX5"><Properties><string name="Name">Feet</string><ProtectedString name="Source"><![CDATA[local Rig = require(script.Parent.Rig)
+
+local Feet = {}
+
+-- foot defs per rig type. r15 gets the full leg, r6/r7 aims the whole leg
+function Feet.list(state)
+	local j = state.jointByName
+	if j.LeftFoot and j.LeftLowerLeg and j.LeftUpperLeg then
+		return {
+			{ side = "L", foot = "LeftFoot", lower = "LeftLowerLeg", upper = "LeftUpperLeg" },
+			{ side = "R", foot = "RightFoot", lower = "RightLowerLeg", upper = "RightUpperLeg" },
+		}
+	elseif j["Left Leg"] and j["Right Leg"] then
+		return {
+			{ side = "L", foot = "Left Leg", single = true },
+			{ side = "R", foot = "Right Leg", single = true },
+		}
+	end
+	return {}
+end
+
+function Feet.active(anim)
+	if anim.ground then
+		return true
+	end
+	for _, e in anim.events do
+		if e.kind == "plant" then
+			return true
+		end
+	end
+	return false
+end
+
+-- latest plant event at or before t for this foot
+function Feet.plantAt(anim, foot, t)
+	local cur = nil
+	for _, e in anim.events do
+		if e.t > t + 1e-4 then
+			break
+		end
+		if e.kind == "plant" and e.foot == foot then
+			cur = e.on and e or nil
+		end
+	end
+	return cur
+end
+
+local function lowestY(cf, size)
+	local m = math.huge
+	for _, x in { -0.5, 0.5 } do
+		for _, z in { -0.5, 0.5 } do
+			m = math.min(m, (cf * Vector3.new(size.X * x, -size.Y / 2, size.Z * z)).Y)
+		end
+	end
+	return m
+end
+Feet.lowestY = lowestY
+
+-- floor height in root space, from the rest pose unless set
+function Feet.floor(state)
+	if state.anim.floor then
+		return state.anim.floor
+	end
+	local world = Rig.solveWorld(state.joints, state.root.Name, function()
+		return CFrame.identity
+	end)
+	local m = math.huge
+	for _, def in Feet.list(state) do
+		local j = state.jointByName[def.foot]
+		if world[def.foot] then
+			m = math.min(m, lowestY(world[def.foot], j.part1.Size))
+		end
+	end
+	return m ~= math.huge and m or 0
+end
+
+local function fromTo(a, b)
+	if a.Magnitude < 1e-5 or b.Magnitude < 1e-5 then
+		return CFrame.identity
+	end
+	a, b = a.Unit, b.Unit
+	local axis = a:Cross(b)
+	if axis.Magnitude < 1e-6 then
+		return CFrame.identity
+	end
+	return CFrame.fromAxisAngle(axis.Unit, math.acos(math.clamp(a:Dot(b), -1, 1)))
+end
+
+local function rotateAbout(cf, pivot, rot)
+	return CFrame.new(pivot) * rot * CFrame.new(-pivot) * cf
+end
+
+-- put a planted foot flat on the floor, keeping where it faces
+function Feet.flatten(state, def, footWorld)
+	local j = state.jointByName[def.foot]
+	local floor = Feet.floor(state)
+	if def.single then
+		local lift = floor - lowestY(footWorld, j.part1.Size)
+		return CFrame.new(0, lift, 0) * footWorld
+	end
+	local look = footWorld.LookVector * Vector3.new(1, 0, 1)
+	look = look.Magnitude > 1e-3 and look.Unit or Vector3.new(0, 0, -1)
+	local pos = footWorld.Position
+	local flat = CFrame.lookAt(pos, pos + look)
+	return flat + Vector3.new(0, floor + j.part1.Size.Y / 2 - pos.Y, 0)
+end
+
+-- solves one leg so the foot lands on target (root space), writes into pose
+local function solveLeg(state, def, pose, target)
+	local J = state.jointByName
+	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
+		return pose[n]
+	end)
+	local foot = J[def.foot]
+
+	if def.single then
+		local leg = foot
+		local parentWorld = world[leg.parent]
+		if not parentWorld then
+			return
+		end
+		local pivot = (parentWorld * leg.c0 * pose[leg.name]).Position
+		local tipLocal = Vector3.new(0, -leg.part1.Size.Y / 2, 0)
+		local cur = world[leg.name] * tipLocal
+		local want = target * tipLocal
+		local newWorld = rotateAbout(world[leg.name], pivot, fromTo(cur - pivot, want - pivot))
+		pose[leg.name] = (parentWorld * leg.c0):Inverse() * newWorld * leg.c1
+		return
+	end
+
+	local upper, lower = J[def.upper], J[def.lower]
+	local hipFrame = world[upper.parent] and world[upper.parent] * upper.c0
+	if not (hipFrame and world[def.upper] and world[def.lower]) then
+		return
+	end
+	local hip = (hipFrame * pose[upper.name]).Position
+	local a = (lower.c0.Position - upper.c1.Position).Magnitude
+	local b = (foot.c0.Position - lower.c1.Position).Magnitude
+	local reach = a + b
+
+	-- if the leg can't reach, tilt the foot up around the toe
+	local size = foot.part1.Size
+	local toeLocal = Vector3.new(0, -size.Y / 2, -size.Z / 2)
+	local toe = target * toeLocal
+	local function ankleFor(cf)
+		return (cf * foot.c1).Position
+	end
+	local D = target
+	if (ankleFor(D) - hip).Magnitude > reach * 0.999 then
+		local axis = target.RightVector
+		local best = D
+		for deg = 2, 80, 2 do
+			local plus = rotateAbout(target, toe, CFrame.fromAxisAngle(axis, math.rad(deg)))
+			local minus = rotateAbout(target, toe, CFrame.fromAxisAngle(axis, -math.rad(deg)))
+			local dp, dm = (ankleFor(plus) - hip).Magnitude, (ankleFor(minus) - hip).Magnitude
+			best = dp < dm and plus or minus
+			if math.min(dp, dm) <= reach * 0.999 then
+				break
+			end
+		end
+		D = best
+	end
+	local ankle = ankleFor(D)
+
+	-- two bone ik, knee keeps pointing the way it was posed
+	local kneeCur = (world[def.upper] * lower.c0).Position
+	local toAnkle = ankle - hip
+	local d = math.clamp(toAnkle.Magnitude, 1e-3, reach * 0.999)
+	local u = toAnkle.Magnitude > 1e-4 and toAnkle.Unit or Vector3.new(0, -1, 0)
+	local cosA = math.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1)
+	local pole = (kneeCur - hip) - u * (kneeCur - hip):Dot(u)
+	if pole.Magnitude < 1e-4 then
+		pole = (world[upper.parent] or CFrame.identity).LookVector
+		pole -= u * pole:Dot(u)
+	end
+	pole = pole.Magnitude > 1e-4 and pole.Unit or Vector3.new(0, 0, -1)
+	local knee = hip + u * (a * cosA) + pole * (a * math.sqrt(1 - cosA * cosA))
+
+	local U = rotateAbout(world[def.upper], hip, fromTo(kneeCur - hip, knee - hip))
+	pose[upper.name] = hipFrame:Inverse() * U * upper.c1
+
+	local kneeFrame = U * lower.c0
+	local L = U * lower.c0 * pose[lower.name] * lower.c1:Inverse()
+	local kneePivot = (kneeFrame * pose[lower.name]).Position
+	local ankleCur = (L * foot.c0).Position
+	L = rotateAbout(L, kneePivot, fromTo(ankleCur - kneePivot, ankle - kneePivot))
+	pose[lower.name] = kneeFrame:Inverse() * L * lower.c1
+
+	local footT = (L * foot.c0):Inverse() * D * foot.c1
+	pose[foot.name] = CFrame.new(pose[foot.name].Position) * footT.Rotation
+end
+
+-- skip = foot being dragged by hand right now
+function Feet.apply(state, pose, t, skip)
+	local anim = state.anim
+	if not Feet.active(anim) then
+		return
+	end
+	local floor = Feet.floor(state)
+	for _, def in Feet.list(state) do
+		if def.foot ~= skip then
+			local plant = Feet.plantAt(anim, def.foot, t)
+			local target
+			if plant then
+				target = CFrame.new(table.unpack(plant.c))
+			elseif anim.ground then
+				local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
+					return pose[n]
+				end)
+				local fw = world[def.foot]
+				local low = fw and Feet.lowestY(fw, state.jointByName[def.foot].part1.Size)
+				if low and low < floor - 1e-3 then
+					target = CFrame.new(0, floor - low, 0) * fw
+				end
+			end
+			if target then
+				solveLeg(state, def, pose, target)
+			end
+		end
+	end
+end
+
+function Feet.footWorld(state, pose, foot)
+	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
+		return pose[n]
+	end)
+	return world[foot]
+end
+
+-- see-through plates under each foot
+function Feet.drawPlates(state, folder, pose, visible)
+	folder:ClearAllChildren()
+	if not (visible and state.rig) then
+		return
+	end
+	local floor = Feet.floor(state)
+	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
+		return pose[n]
+	end)
+	for _, def in Feet.list(state) do
+		local fw = world[def.foot]
+		if fw then
+			local size = state.jointByName[def.foot].part1.Size
+			local planted = Feet.plantAt(state.anim, def.foot, state.time) ~= nil
+			local plate = Instance.new("Part")
+			plate.Name = def.side .. "Plate"
+			plate.Anchored = true
+			plate.CanCollide = false
+			plate.CanQuery = false
+			plate.CanTouch = false
+			plate.CastShadow = false
+			plate.Material = Enum.Material.Neon
+			plate.Color = planted and Color3.fromRGB(200, 30, 45) or Color3.fromRGB(241, 233, 219)
+			plate.Transparency = 0.55
+			plate.Size = Vector3.new(size.X + 0.15, 0.04, size.Z + 0.15)
+			plate.CFrame = state.root.CFrame * fw * CFrame.new(0, -size.Y / 2 - 0.03, 0)
+			plate.Parent = folder
+		end
+	end
+	-- faint floor line so you can see where the ground is
+	local ground = Instance.new("Part")
+	ground.Name = "Floor"
+	ground.Anchored = true
+	ground.CanCollide = false
+	ground.CanQuery = false
+	ground.CastShadow = false
+	ground.Material = Enum.Material.ForceField
+	ground.Color = Color3.fromRGB(138, 22, 36)
+	ground.Transparency = 0.5
+	ground.Size = Vector3.new(6, 0.02, 6)
+	ground.CFrame = state.root.CFrame * CFrame.new(0, floor - 0.01, 0)
+	ground.Parent = folder
+end
+
+return Feet
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX6"><Properties><string name="Name">Gizmo</string><ProtectedString name="Source"><![CDATA[local CoreGui = game:GetService("CoreGui")
 local Theme = require(script.Parent.Theme)
 
 local Gizmo = {}
@@ -2308,7 +2771,7 @@ function Gizmo:destroy()
 end
 
 return Gizmo
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX6"><Properties><string name="Name">KineticPlayer</string><ProtectedString name="Source"><![CDATA[--[[
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX7"><Properties><string name="Name">KineticPlayer</string><ProtectedString name="Source"><![CDATA[--[[
 	kinetic animator runtime. lives in ReplicatedStorage.
 
 	local KineticPlayer = require(game.ReplicatedStorage.KineticPlayer)
@@ -2667,7 +3130,7 @@ function KineticPlayer.Play(rig, folder, options)
 end
 
 return KineticPlayer
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX7"><Properties><string name="Name">Onion</string><ProtectedString name="Source"><![CDATA[local Rig = require(script.Parent.Rig)
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX8"><Properties><string name="Name">Onion</string><ProtectedString name="Source"><![CDATA[local Rig = require(script.Parent.Rig)
 local Props = require(script.Parent.Props)
 
 local Onion = {}
@@ -2846,7 +3309,7 @@ function Onion:update(state)
 end
 
 return Onion
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX8"><Properties><string name="Name">Pose</string><ProtectedString name="Source"><![CDATA[local Rig = require(script.Parent.Rig)
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX9"><Properties><string name="Name">Pose</string><ProtectedString name="Source"><![CDATA[local Rig = require(script.Parent.Rig)
 
 local Pose = {}
 local STOP = { Torso = true, UpperTorso = true, LowerTorso = true, Hips = true, HumanoidRootPart = true }
@@ -2951,8 +3414,9 @@ function Pose.ikSolve(state, chain, targetWorld)
 end
 
 return Pose
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX9"><Properties><string name="Name">Props</string><ProtectedString name="Source"><![CDATA[local AnimData = require(script.Parent.AnimData)
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX10"><Properties><string name="Name">Props</string><ProtectedString name="Source"><![CDATA[local AnimData = require(script.Parent.AnimData)
 local Rig = require(script.Parent.Rig)
+local Feet = require(script.Parent.Feet)
 
 local Props = {}
 
@@ -2988,6 +3452,7 @@ function Props.poseAt(state, t)
 	for _, j in state.joints do
 		pose[j.name] = AnimData.sample(anim.tracks[j.name], t) or CFrame.identity
 	end
+	Feet.apply(state, pose, t)
 	if next(anim.props) == nil then
 		return pose
 	end
@@ -3193,7 +3658,7 @@ function Props.exportInfo(state)
 end
 
 return Props
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX10"><Properties><string name="Name">Rig</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX11"><Properties><string name="Name">Rig</string><ProtectedString name="Source"><![CDATA[local Players = game:GetService("Players")
 local StudioService = game:GetService("StudioService")
 
 local Rig = {}
@@ -3447,7 +3912,7 @@ function Rig.makeAnimatable(items)
 end
 
 return Rig
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX11"><Properties><string name="Name">Store</string><ProtectedString name="Source"><![CDATA[local AnimData = require(script.Parent.AnimData)
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX12"><Properties><string name="Name">Store</string><ProtectedString name="Source"><![CDATA[local AnimData = require(script.Parent.AnimData)
 
 -- anim data lives in the rig so studio undo + place saves cover it
 local Store = {}
@@ -3472,7 +3937,7 @@ function Store.save(rig, anim)
 end
 
 return Store
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX12"><Properties><string name="Name">Theme</string><ProtectedString name="Source"><![CDATA[local Theme = {}
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX13"><Properties><string name="Name">Theme</string><ProtectedString name="Source"><![CDATA[local Theme = {}
 
 -- main colours
 Theme.bg = Color3.fromRGB(17, 16, 16)
@@ -3492,7 +3957,7 @@ Theme.font = Font.new("rbxasset://fonts/families/GothamSSm.json")
 Theme.fontBold = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
 
 return Theme
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX13"><Properties><string name="Name">Timeline</string><ProtectedString name="Source"><![CDATA[local Theme = require(script.Parent.Theme)
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX14"><Properties><string name="Name">Timeline</string><ProtectedString name="Source"><![CDATA[local Theme = require(script.Parent.Theme)
 local Ui = require(script.Parent.Ui)
 local AnimData = require(script.Parent.AnimData)
 
@@ -3510,6 +3975,7 @@ local eventColors = {
 	attach = Color3.fromRGB(241, 233, 219),
 	marker = Color3.fromRGB(110, 200, 150),
 	shake = Color3.fromRGB(255, 130, 50),
+	plant = Color3.fromRGB(80, 190, 200),
 }
 
 -- ctx: getState, scrub(t), selectJoint(name), selectKey(lane, key), moveKey(lane, key, t, final), deleteKey(lane, key)
@@ -3664,11 +4130,11 @@ function Timeline:keyButton(lane, key, length, st)
 		BorderSizePixel = 0,
 		Size = UDim2.fromOffset(8, 8),
 		Position = UDim2.new(key.t / length, -4, 0.5, -4),
-		Rotation = ((isEvent and key.kind ~= "attach") or key.style == "Constant") and 0 or 45,
+		Rotation = ((isEvent and key.kind ~= "attach" and key.kind ~= "plant") or key.style == "Constant") and 0 or 45,
 		ZIndex = 3,
 	}, {
 		Ui.stroke(isSel and Theme.redHint or Theme.cream, isSel and 0 or 0.65),
-		(isEvent and key.kind ~= "attach") and Ui.corner(4) or nil,
+		(isEvent and key.kind ~= "attach" and key.kind ~= "plant") and Ui.corner(4) or nil,
 	})
 	local info
 	if isEvent then
@@ -3758,7 +4224,7 @@ function Timeline:rebuild()
 end
 
 return Timeline
-]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX14"><Properties><string name="Name">Ui</string><ProtectedString name="Source"><![CDATA[local TweenService = game:GetService("TweenService")
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX15"><Properties><string name="Name">Ui</string><ProtectedString name="Source"><![CDATA[local TweenService = game:GetService("TweenService")
 local Theme = require(script.Parent.Theme)
 
 local Ui = {}

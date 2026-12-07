@@ -14,6 +14,9 @@ free roblox studio animator plugin.
 - compact timeline with camera + vfx/sfx lanes, drag keys, right click to delete
 - 12 easing styles, non-native ones get baked so game = editor
 - rotate/move gizmo, snap, simple IK (drag a hand/foot), mirror flip / L>R / R>L
+- foot planting: plates under the feet, Plant L / Plant R locks a foot to the floor across time
+  (no foot sliding), legs bend with 2 bone IK, toe stays put and the heel lifts when the body
+  moves too far. Ground stops feet going through the floor. baked into the export
 - onion skin: keys or time step, 0-3 before/after, any colour, opacity
 - camera keys + camera view preview
 - vfx: 12 built in presets, creator store import by id, retexture with your own ids

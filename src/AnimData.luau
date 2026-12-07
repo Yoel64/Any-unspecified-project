@@ -161,6 +161,8 @@ function AnimData.encode(anim)
 		loop = anim.loop,
 		priority = anim.priority,
 		animId = anim.animId,
+		ground = anim.ground,
+		floor = anim.floor,
 		tracks = {},
 		events = anim.events,
 		props = {},
@@ -193,6 +195,8 @@ function AnimData.decode(str)
 	anim.loop = data.loop ~= false
 	anim.priority = data.priority or anim.priority
 	anim.animId = data.animId or ""
+	anim.ground = data.ground == true
+	anim.floor = type(data.floor) == "number" and data.floor or nil
 	if type(data.props) == "table" then
 		for name, p in data.props do
 			local vis = {}

@@ -75,7 +75,6 @@ function Window.new(plugin, id, title, defaults)
 		Ui.stroke(Theme.crimson2, 0.5, 1),
 		Ui.gradient(Color3.fromRGB(255, 245, 240), Color3.fromRGB(190, 180, 180), 90),
 	})
-	Ui.grain(self.frame, 30)
 
 	local bar = new("TextButton", {
 		Name = "TitleBar",
@@ -88,6 +87,7 @@ function Window.new(plugin, id, title, defaults)
 		Parent = self.frame,
 	}, { Ui.gradient(Color3.new(1, 1, 1), Color3.fromRGB(150, 140, 140), 90) })
 	self.titleBar = bar
+	Ui.grain(bar, 1)
 	new("Frame", {
 		BackgroundColor3 = Theme.crimson2,
 		BorderSizePixel = 0,

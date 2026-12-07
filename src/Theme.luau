@@ -25,6 +25,8 @@ Theme.glassSoft = 0.82
 
 -- paste the uploaded grain tile id here
 Theme.grain = "rbxassetid://84599264820667"
+-- higher = fainter grain
+Theme.grainFade = 0.965
 
 Theme.font = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Medium)
 Theme.fontSemi = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.SemiBold)

@@ -139,6 +139,7 @@ local toolBar = new("Frame", {
 	Parent = animRoot,
 })
 hairline(toolBar)
+Ui.grain(toolBar, 0)
 local function toolGroup(anchor, x)
 	return new("Frame", {
 		BackgroundTransparency = 1,
@@ -335,6 +336,7 @@ local card = new("Frame", {
 	Ui.stroke(Theme.crimson2, 0.45),
 	Ui.gradient(Color3.new(1, 1, 1), Color3.fromRGB(110, 90, 90), 120),
 })
+Ui.grain(card, 0)
 local cardIcon = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0, 9, 0.5, 0),

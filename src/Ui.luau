@@ -87,7 +87,7 @@ function Ui.grain(parent, z)
 		Name = "Grain",
 		BackgroundTransparency = 1,
 		Image = Theme.grain,
-		ImageTransparency = 0.93,
+		ImageTransparency = Theme.grainFade,
 		ScaleType = Enum.ScaleType.Tile,
 		TileSize = UDim2.fromOffset(128, 128),
 		Size = UDim2.fromScale(1, 1),
@@ -350,24 +350,29 @@ function Ui.openMenu(anchor, options, onPick)
 		ZIndex = 50,
 		Parent = ov,
 	})
-	local list = new("ScrollingFrame", {
+	-- the box and the list are separate so nothing extra ends up in the list layout
+	local box = new("Frame", {
 		Position = UDim2.fromOffset(x, math.max(y, 0)),
 		Size = UDim2.fromOffset(w, h),
-		CanvasSize = UDim2.fromOffset(0, total + 8),
-		ScrollBarThickness = 3,
-		ScrollBarImageColor3 = Theme.crimson2,
 		BackgroundColor3 = Theme.bg,
-		BackgroundTransparency = 0.06,
+		BackgroundTransparency = 0.04,
 		BorderSizePixel = 0,
 		ZIndex = 51,
 		Parent = blocker,
+	}, { Ui.corner(8), Ui.stroke(Theme.crimson2, 0.45) })
+	local list = new("ScrollingFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		CanvasSize = UDim2.fromOffset(0, total + 8),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = Theme.crimson2,
+		ZIndex = 52,
+		Parent = box,
 	}, {
-		Ui.corner(8),
-		Ui.stroke(Theme.crimson2, 0.45),
 		Ui.padding(4, 4),
 		new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }),
 	})
-	Ui.grain(list, 60)
 
 	for i, opt in options do
 		if opt == "-" then
@@ -375,7 +380,7 @@ function Ui.openMenu(anchor, options, onPick)
 				BackgroundTransparency = 1,
 				Size = UDim2.new(1, 0, 0, divH),
 				LayoutOrder = i,
-				ZIndex = 52,
+				ZIndex = 53,
 				Parent = list,
 			}, {
 				new("Frame", {
@@ -384,7 +389,7 @@ function Ui.openMenu(anchor, options, onPick)
 					BorderSizePixel = 0,
 					Position = UDim2.new(0, 6, 0.5, 0),
 					Size = UDim2.new(1, -12, 0, 1),
-					ZIndex = 52,
+					ZIndex = 53,
 				}),
 			})
 			continue
@@ -400,7 +405,7 @@ function Ui.openMenu(anchor, options, onPick)
 			TextSize = 12,
 			FontFace = Theme.font,
 			LayoutOrder = i,
-			ZIndex = 52,
+			ZIndex = 53,
 			Parent = list,
 		}, { Ui.corner(5), Ui.padding(8, 0) })
 		row.MouseEnter:Connect(function()

@@ -3779,10 +3779,11 @@ local CoreGui = game:GetService("CoreGui")
 local Gizmo = {}
 Gizmo.__index = Gizmo
 
+-- crimson shades so the axes still read apart, arrows all use the old red
 local AXES = {
-	{ dir = Vector3.xAxis, color = Color3.fromRGB(232, 72, 86) },
-	{ dir = Vector3.yAxis, color = Color3.fromRGB(116, 204, 122) },
-	{ dir = Vector3.zAxis, color = Color3.fromRGB(84, 146, 240) },
+	{ dir = Vector3.xAxis, color = Color3.fromRGB(205, 64, 82) },
+	{ dir = Vector3.yAxis, color = Color3.fromRGB(150, 28, 46) },
+	{ dir = Vector3.zAxis, color = Color3.fromRGB(232, 120, 128) },
 }
 local GHOST = 0.96 -- see-through copy on top so hidden handles stay grabbable
 local HOLD, PIXELS = 0.2, 4 -- tap vs grab
@@ -3925,9 +3926,9 @@ function Gizmo.new(mouse)
 	end
 	for i, ax in AXES do
 		for _, sign in { 1, -1 } do
-			handle("move", i, sign, ax.color, {
-				adorn("CylinderHandleAdornment", ax.color),
-				adorn("ConeHandleAdornment", ax.color),
+			handle("move", i, sign, Theme.redHint, {
+				adorn("CylinderHandleAdornment", Theme.redHint),
+				adorn("ConeHandleAdornment", Theme.redHint),
 			})
 		end
 		local ring = adorn("CylinderHandleAdornment", ax.color)
@@ -5327,12 +5328,31 @@ local function addGrid(part)
 	end
 end
 
+-- the r6 head mesh won't draw textures, swap it for a block head and keep the neck in place
+local HEAD = Vector3.new(1.2, 1.2, 1.2)
+local function blockHead(model)
+	local head = model:FindFirstChild("Head")
+	local mesh = head and head:IsA("Part") and head:FindFirstChildOfClass("SpecialMesh")
+	if not mesh then
+		return
+	end
+	local scale = HEAD / head.Size
+	mesh:Destroy()
+	for _, m in model:GetDescendants() do
+		if m:IsA("Motor6D") and m.Part1 == head then
+			m.C1 = CFrame.new(m.C1.Position * scale) * m.C1.Rotation
+		end
+	end
+	head.Size = HEAD
+end
+
 -- baseplate look: grey parts with the grid on every face
 local function gridSkin(model)
 	local bodyColors = model:FindFirstChildOfClass("BodyColors")
 	if bodyColors then
 		bodyColors:Destroy()
 	end
+	blockHead(model)
 	for _, part in model:GetDescendants() do
 		if not part:IsA("BasePart") or part.Transparency >= 1 then
 			continue
@@ -5357,6 +5377,10 @@ function Rig.repairSkin(model)
 		if part and part:IsA("BasePart") and not part:FindFirstChild("KineticGrid") then
 			addGrid(part)
 		end
+	end
+	local head = model:FindFirstChild("Head")
+	if head and head:FindFirstChild("KineticGrid") then
+		blockHead(model)
 	end
 end
 

@@ -4,10 +4,11 @@ local CoreGui = game:GetService("CoreGui")
 local Gizmo = {}
 Gizmo.__index = Gizmo
 
+-- crimson shades so the axes still read apart, arrows all use the old red
 local AXES = {
-	{ dir = Vector3.xAxis, color = Color3.fromRGB(232, 72, 86) },
-	{ dir = Vector3.yAxis, color = Color3.fromRGB(116, 204, 122) },
-	{ dir = Vector3.zAxis, color = Color3.fromRGB(84, 146, 240) },
+	{ dir = Vector3.xAxis, color = Color3.fromRGB(205, 64, 82) },
+	{ dir = Vector3.yAxis, color = Color3.fromRGB(150, 28, 46) },
+	{ dir = Vector3.zAxis, color = Color3.fromRGB(232, 120, 128) },
 }
 local GHOST = 0.96 -- see-through copy on top so hidden handles stay grabbable
 local HOLD, PIXELS = 0.2, 4 -- tap vs grab
@@ -150,9 +151,9 @@ function Gizmo.new(mouse)
 	end
 	for i, ax in AXES do
 		for _, sign in { 1, -1 } do
-			handle("move", i, sign, ax.color, {
-				adorn("CylinderHandleAdornment", ax.color),
-				adorn("ConeHandleAdornment", ax.color),
+			handle("move", i, sign, Theme.redHint, {
+				adorn("CylinderHandleAdornment", Theme.redHint),
+				adorn("ConeHandleAdornment", Theme.redHint),
 			})
 		end
 		local ring = adorn("CylinderHandleAdornment", ax.color)

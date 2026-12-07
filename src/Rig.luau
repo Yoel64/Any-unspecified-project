@@ -134,12 +134,31 @@ local function addGrid(part)
 	end
 end
 
+-- the r6 head mesh won't draw textures, swap it for a block head and keep the neck in place
+local HEAD = Vector3.new(1.2, 1.2, 1.2)
+local function blockHead(model)
+	local head = model:FindFirstChild("Head")
+	local mesh = head and head:IsA("Part") and head:FindFirstChildOfClass("SpecialMesh")
+	if not mesh then
+		return
+	end
+	local scale = HEAD / head.Size
+	mesh:Destroy()
+	for _, m in model:GetDescendants() do
+		if m:IsA("Motor6D") and m.Part1 == head then
+			m.C1 = CFrame.new(m.C1.Position * scale) * m.C1.Rotation
+		end
+	end
+	head.Size = HEAD
+end
+
 -- baseplate look: grey parts with the grid on every face
 local function gridSkin(model)
 	local bodyColors = model:FindFirstChildOfClass("BodyColors")
 	if bodyColors then
 		bodyColors:Destroy()
 	end
+	blockHead(model)
 	for _, part in model:GetDescendants() do
 		if not part:IsA("BasePart") or part.Transparency >= 1 then
 			continue
@@ -164,6 +183,10 @@ function Rig.repairSkin(model)
 		if part and part:IsA("BasePart") and not part:FindFirstChild("KineticGrid") then
 			addGrid(part)
 		end
+	end
+	local head = model:FindFirstChild("Head")
+	if head and head:FindFirstChild("KineticGrid") then
+		blockHead(model)
 	end
 end
 

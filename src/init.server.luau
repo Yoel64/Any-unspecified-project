@@ -101,7 +101,7 @@ local state = {
 	shakeStrength = 1,
 }
 
-local gizmo = Gizmo.new()
+local gizmo = Gizmo.new(plugin:GetMouse())
 gizmo.frames = function(j)
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return state.jointByName[n].pose
@@ -114,7 +114,7 @@ gizmo.rigRotation = function()
 end
 local onion = Onion.new()
 local timeline
-local refreshInspector, updateTransport, syncTransform
+local refreshInspector, updateTransport, syncTransform, spaceBtn
 
 -- main window: toolbar, timeline, status bar
 local TOOL_H, STATUS_H = 36, 22
@@ -545,6 +545,16 @@ local function rescan()
 		state.jointByName[j.name] = j
 		state.jointByPart[j.part1] = j
 	end
+	-- visible parts only, so the invisible root never steals a click
+	local visible = {}
+	for _, d in state.rig:GetDescendants() do
+		if d:IsA("BasePart") and d.Transparency < 0.98 then
+			table.insert(visible, d)
+		end
+	end
+	state.pickParams = RaycastParams.new()
+	state.pickParams.FilterType = Enum.RaycastFilterType.Include
+	state.pickParams.FilterDescendantsInstances = visible
 end
 
 RunService.PreRender:Connect(function()
@@ -619,6 +629,7 @@ local function loadRig(model)
 	gizmo:set(nil)
 	plateFolder:ClearAllChildren()
 	if model then
+		Rig.repairSkin(model)
 		rescan()
 		state.anim = Store.load(model) or AnimData.new()
 		-- studio's blue selection box fights the outline, so drop it
@@ -956,6 +967,14 @@ local function pickAt(target)
 	if not target:IsDescendantOf(state.rig) then
 		return nil
 	end
+	if target.Transparency >= 0.98 and state.pickParams then
+		local ray = mouse.UnitRay
+		local hit = workspace:Raycast(ray.Origin, ray.Direction * 5000, state.pickParams)
+		target = hit and hit.Instance
+		if not target then
+			return nil
+		end
+	end
 	if target.Parent and target.Parent:IsA("Accessory") then
 		local weld = target:FindFirstChildWhichIsA("JointInstance")
 		if weld then
@@ -1180,6 +1199,14 @@ rigStop.TextSize = 16
 rigStop.LayoutOrder = 2
 rigStop.Visible = false
 rigStop.Parent = leftGroup
+
+-- global / local axes, right where you need it
+spaceBtn = Ui.button("Global", "ghost", "Global = arrows follow the character's directions, Local = they follow the part's own tilt  (L)", function()
+	run("Toggle Space")
+end, 64)
+spaceBtn.Size = UDim2.fromOffset(64, 26)
+spaceBtn.LayoutOrder = 3
+spaceBtn.Parent = leftGroup
 
 -- transport
 local transport = new("Frame", {
@@ -1716,19 +1743,33 @@ end
 -- dragging
 local dragBody, dragSummary = Ui.section("Dragging", pages.Pose, 3)
 local planeDrop
-place((Ui.segmented({ "Rig", "Local" }, "Rig", "arrows follow the character's directions (Rig) or the part's own tilt (Local)", function(v)
+local function spaceName(v)
+	return v == "Rig" and "Global" or "Local"
+end
+local spaceSeg, setSpaceSeg = Ui.segmented({ "Rig", "Local" }, "Rig", "Global = arrows follow the character's directions, Local = they follow the part's own tilt  (L)", function(v)
+	actions["Set Space"](v)
+end, { "Global", "Local" })
+place(spaceSeg, dragBody, 1)
+actions["Set Space"] = function(v)
 	gizmo:setSpace(v)
-	dragSummary(v .. " axes" .. (state.advanced and " · plane " .. state.dragPlane or ""))
-end)), dragBody, 1)
+	setSpaceSeg(v)
+	spaceBtn.Text = spaceName(v)
+	Ui.setActive(spaceBtn, v == "Local")
+	dragSummary(spaceName(v) .. " axes" .. (state.advanced and " · plane " .. state.dragPlane or ""))
+end
+actions["Toggle Space"] = function()
+	actions["Set Space"](gizmo.space == "Rig" and "Local" or "Rig")
+	flash(spaceName(gizmo.space) .. " axes")
+end
 local advRow = (Ui.toggle("Advanced plane drag", false, "lock hand dragging to a plane for precise diagonal moves", function(v)
 	state.advanced = v
 	planeDrop.Visible = v
-	dragSummary(gizmo.space .. " axes" .. (v and " · plane " .. state.dragPlane or ""))
+	dragSummary(spaceName(gizmo.space) .. " axes" .. (v and " · plane " .. state.dragPlane or ""))
 end))
 place(advRow, dragBody, 2)
 planeDrop = Ui.dropdown({ "Camera", "Ground", "Front", "Side" }, "Camera", "Ground = forward/sideways, Front = up/sideways, Side = up/forward", function(v)
 	state.dragPlane = v
-	dragSummary(gizmo.space .. " axes · plane " .. v)
+	dragSummary(spaceName(gizmo.space) .. " axes · plane " .. v)
 end)
 planeDrop.Size = UDim2.new(1, 0, 0, 24)
 planeDrop.AutomaticSize = Enum.AutomaticSize.None
@@ -2625,6 +2666,7 @@ local shortcutActions = {
 		play(not state.playing)
 	end,
 	[Enum.KeyCode.K] = actions["Key Joint"],
+	[Enum.KeyCode.L] = actions["Toggle Space"],
 }
 local modKeys = { Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt, Enum.KeyCode.LeftMeta, Enum.KeyCode.RightMeta }
 UserInputService.InputBegan:Connect(function(input, processed)

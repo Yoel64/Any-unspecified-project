@@ -83,3 +83,8 @@ KineticPlayer.Play(character, game.ReplicatedStorage.KineticAnims.MyRig_Anim, {
 ```
 the tool they were holding gets unequipped during the animation and re-equipped after.
 the pickaxe prop is removed when it ends. call it from a LocalScript too if you want camera keys / shake.
+
+## shortcuts
+- Z move, X rotate, V resize (props), L global / local axes
+- K key the selected joint, Space play / pause
+- tap an arrow or ring to click what's behind it, hold or drag to use it

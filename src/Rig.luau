@@ -121,34 +121,48 @@ local function placeInView(model)
 	model:PivotTo(model:GetPivot() + Vector3.new(0, spot.Y - bottom, 0))
 end
 
+-- texture objects only, putting the grid in a mesh texture makes it see-through
+local function addGrid(part)
+	for _, face in Enum.NormalId:GetEnumItems() do
+		local tex = Instance.new("Texture")
+		tex.Name = "KineticGrid"
+		tex.Texture = GRID
+		tex.Face = face
+		tex.StudsPerTileU = 1
+		tex.StudsPerTileV = 1
+		tex.Parent = part
+	end
+end
+
 -- baseplate look: grey parts with the grid on every face
 local function gridSkin(model)
 	local bodyColors = model:FindFirstChildOfClass("BodyColors")
 	if bodyColors then
 		bodyColors:Destroy()
 	end
-	local faces = Enum.NormalId:GetEnumItems()
 	for _, part in model:GetDescendants() do
 		if not part:IsA("BasePart") or part.Transparency >= 1 then
 			continue
 		end
 		part.Color = RIG_COLOR
 		part.Material = Enum.Material.SmoothPlastic
-		local mesh = part:FindFirstChildOfClass("SpecialMesh")
-		if part:IsA("MeshPart") then
-			part.TextureID = GRID
-		elseif mesh then
-			mesh.TextureId = GRID
-		else
-			for _, face in faces do
-				local tex = Instance.new("Texture")
-				tex.Name = "KineticGrid"
-				tex.Texture = GRID
-				tex.Face = face
-				tex.StudsPerTileU = 1
-				tex.StudsPerTileV = 1
-				tex.Parent = part
-			end
+		addGrid(part)
+	end
+end
+
+-- older kinetic rigs had the grid in the mesh texture (invisible head), fix those
+function Rig.repairSkin(model)
+	for _, d in model:GetDescendants() do
+		local part
+		if d:IsA("SpecialMesh") and d.TextureId == GRID then
+			d.TextureId = ""
+			part = d.Parent
+		elseif d:IsA("MeshPart") and d.TextureID == GRID then
+			d.TextureID = ""
+			part = d
+		end
+		if part and part:IsA("BasePart") and not part:FindFirstChild("KineticGrid") then
+			addGrid(part)
 		end
 	end
 end

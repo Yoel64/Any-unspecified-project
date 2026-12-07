@@ -101,7 +101,7 @@ local state = {
 	shakeStrength = 1,
 }
 
-local gizmo = Gizmo.new()
+local gizmo = Gizmo.new(plugin:GetMouse())
 gizmo.frames = function(j)
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
 		return state.jointByName[n].pose
@@ -114,7 +114,7 @@ gizmo.rigRotation = function()
 end
 local onion = Onion.new()
 local timeline
-local refreshInspector, updateTransport, syncTransform
+local refreshInspector, updateTransport, syncTransform, spaceBtn
 
 -- main window: toolbar, timeline, status bar
 local TOOL_H, STATUS_H = 36, 22
@@ -545,6 +545,16 @@ local function rescan()
 		state.jointByName[j.name] = j
 		state.jointByPart[j.part1] = j
 	end
+	-- visible parts only, so the invisible root never steals a click
+	local visible = {}
+	for _, d in state.rig:GetDescendants() do
+		if d:IsA("BasePart") and d.Transparency < 0.98 then
+			table.insert(visible, d)
+		end
+	end
+	state.pickParams = RaycastParams.new()
+	state.pickParams.FilterType = Enum.RaycastFilterType.Include
+	state.pickParams.FilterDescendantsInstances = visible
 end
 
 RunService.PreRender:Connect(function()
@@ -619,6 +629,7 @@ local function loadRig(model)
 	gizmo:set(nil)
 	plateFolder:ClearAllChildren()
 	if model then
+		Rig.repairSkin(model)
 		rescan()
 		state.anim = Store.load(model) or AnimData.new()
 		-- studio's blue selection box fights the outline, so drop it
@@ -956,6 +967,14 @@ local function pickAt(target)
 	if not target:IsDescendantOf(state.rig) then
 		return nil
 	end
+	if target.Transparency >= 0.98 and state.pickParams then
+		local ray = mouse.UnitRay
+		local hit = workspace:Raycast(ray.Origin, ray.Direction * 5000, state.pickParams)
+		target = hit and hit.Instance
+		if not target then
+			return nil
+		end
+	end
 	if target.Parent and target.Parent:IsA("Accessory") then
 		local weld = target:FindFirstChildWhichIsA("JointInstance")
 		if weld then
@@ -1180,6 +1199,14 @@ rigStop.TextSize = 16
 rigStop.LayoutOrder = 2
 rigStop.Visible = false
 rigStop.Parent = leftGroup
+
+-- global / local axes, right where you need it
+spaceBtn = Ui.button("Global", "ghost", "Global = arrows follow the character's directions, Local = they follow the part's own tilt  (L)", function()
+	run("Toggle Space")
+end, 64)
+spaceBtn.Size = UDim2.fromOffset(64, 26)
+spaceBtn.LayoutOrder = 3
+spaceBtn.Parent = leftGroup
 
 -- transport
 local transport = new("Frame", {
@@ -1716,19 +1743,33 @@ end
 -- dragging
 local dragBody, dragSummary = Ui.section("Dragging", pages.Pose, 3)
 local planeDrop
-place((Ui.segmented({ "Rig", "Local" }, "Rig", "arrows follow the character's directions (Rig) or the part's own tilt (Local)", function(v)
+local function spaceName(v)
+	return v == "Rig" and "Global" or "Local"
+end
+local spaceSeg, setSpaceSeg = Ui.segmented({ "Rig", "Local" }, "Rig", "Global = arrows follow the character's directions, Local = they follow the part's own tilt  (L)", function(v)
+	actions["Set Space"](v)
+end, { "Global", "Local" })
+place(spaceSeg, dragBody, 1)
+actions["Set Space"] = function(v)
 	gizmo:setSpace(v)
-	dragSummary(v .. " axes" .. (state.advanced and " · plane " .. state.dragPlane or ""))
-end)), dragBody, 1)
+	setSpaceSeg(v)
+	spaceBtn.Text = spaceName(v)
+	Ui.setActive(spaceBtn, v == "Local")
+	dragSummary(spaceName(v) .. " axes" .. (state.advanced and " · plane " .. state.dragPlane or ""))
+end
+actions["Toggle Space"] = function()
+	actions["Set Space"](gizmo.space == "Rig" and "Local" or "Rig")
+	flash(spaceName(gizmo.space) .. " axes")
+end
 local advRow = (Ui.toggle("Advanced plane drag", false, "lock hand dragging to a plane for precise diagonal moves", function(v)
 	state.advanced = v
 	planeDrop.Visible = v
-	dragSummary(gizmo.space .. " axes" .. (v and " · plane " .. state.dragPlane or ""))
+	dragSummary(spaceName(gizmo.space) .. " axes" .. (v and " · plane " .. state.dragPlane or ""))
 end))
 place(advRow, dragBody, 2)
 planeDrop = Ui.dropdown({ "Camera", "Ground", "Front", "Side" }, "Camera", "Ground = forward/sideways, Front = up/sideways, Side = up/forward", function(v)
 	state.dragPlane = v
-	dragSummary(gizmo.space .. " axes · plane " .. v)
+	dragSummary(spaceName(gizmo.space) .. " axes · plane " .. v)
 end)
 planeDrop.Size = UDim2.new(1, 0, 0, 24)
 planeDrop.AutomaticSize = Enum.AutomaticSize.None
@@ -2625,6 +2666,7 @@ local shortcutActions = {
 		play(not state.playing)
 	end,
 	[Enum.KeyCode.K] = actions["Key Joint"],
+	[Enum.KeyCode.L] = actions["Toggle Space"],
 }
 local modKeys = { Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt, Enum.KeyCode.LeftMeta, Enum.KeyCode.RightMeta }
 UserInputService.InputBegan:Connect(function(input, processed)
@@ -3733,13 +3775,50 @@ end
 return Feet
 ]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX6"><Properties><string name="Name">Gizmo</string><ProtectedString name="Source"><![CDATA[local Theme = require(script.Parent.Theme)
 local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
 
 local Gizmo = {}
 Gizmo.__index = Gizmo
 
--- handles sit on an invisible helper so arrows can follow the rig's directions
-function Gizmo.new()
+local AXES = {
+	{ dir = Vector3.xAxis, color = Color3.fromRGB(232, 72, 86) },
+	{ dir = Vector3.yAxis, color = Color3.fromRGB(116, 204, 122) },
+	{ dir = Vector3.zAxis, color = Color3.fromRGB(84, 146, 240) },
+}
+local SIZE = 0.13 -- gizmo size, fraction of the view height
+local HOLD, PIXELS = 0.2, 4 -- tap vs grab
+local WHITE = Color3.new(1, 1, 1)
+
+-- cframe at pos with its Z axis along dir (cones, cylinders and rings all face Z)
+local function facing(pos, dir)
+	local up = math.abs(dir.Y) > 0.99 and Vector3.zAxis or Vector3.yAxis
+	return CFrame.lookAt(pos, pos + dir, up)
+end
+
+local function planeHit(ray, point, normal)
+	local denom = ray.Direction:Dot(normal)
+	if math.abs(denom) < 1e-4 then
+		return nil
+	end
+	local t = (point - ray.Origin):Dot(normal) / denom
+	return t > 0 and ray.Origin + ray.Direction * t or nil
+end
+
+-- how far along the axis line the mouse ray passes closest
+local function axisParam(ray, origin, dir)
+	local w = origin - ray.Origin
+	local b = dir:Dot(ray.Direction)
+	local denom = 1 - b * b
+	if denom < 1e-4 then
+		return nil
+	end
+	return (b * ray.Direction:Dot(w) - dir:Dot(w)) / denom
+end
+
+-- arrows / rings are drawn by us so they sit on top of the rig and stay grabbable
+function Gizmo.new(mouse)
 	local self = setmetatable({}, Gizmo)
+	self.mouse = mouse
 	self.folder = Instance.new("Folder")
 	self.folder.Name = "KineticGizmo"
 	self.folder.Parent = CoreGui
@@ -3760,12 +3839,7 @@ function Gizmo.new()
 	self.box.SurfaceColor3 = Theme.crimson
 	self.box.Parent = self.folder
 
-	self.arcs = Instance.new("ArcHandles")
-	self.arcs.Parent = self.folder
-	self.handles = Instance.new("Handles")
-	self.handles.Style = Enum.HandlesStyle.Movement
-	self.handles.Color3 = Theme.redHint
-	self.handles.Parent = self.folder
+	-- resize stays on roblox handles, props only
 	self.sizer = Instance.new("Handles")
 	self.sizer.Style = Enum.HandlesStyle.Resize
 	self.sizer.Color3 = Theme.cream
@@ -3792,6 +3866,56 @@ function Gizmo.new()
 	self.resizeMove = nil -- function(dist)
 	self.resizeCommit = nil
 
+	self.handles = {}
+	local terrain = workspace.Terrain
+	local function adorn(class, color)
+		local a = Instance.new(class)
+		a.AlwaysOnTop = true
+		a.ZIndex = 5
+		a.Archivable = false
+		a.Color3 = color
+		a.Adornee = terrain
+		a.Visible = false
+		a.Parent = self.folder
+		return a
+	end
+	local function handle(kind, axis, sign, color, parts)
+		local h = { kind = kind, axis = axis, sign = sign, color = color, parts = parts }
+		for _, a in parts do
+			a.MouseEnter:Connect(function()
+				self.hover = h
+				self.hovering = true
+				self:paint()
+			end)
+			a.MouseLeave:Connect(function()
+				if self.hover == h then
+					self.hover = nil
+					self.hovering = false
+					self:paint()
+				end
+			end)
+			a.MouseButton1Down:Connect(function()
+				self:press(h)
+			end)
+			a.MouseButton1Up:Connect(function()
+				self:release()
+			end)
+		end
+		table.insert(self.handles, h)
+		return h
+	end
+	for i, ax in AXES do
+		for _, sign in { 1, -1 } do
+			handle("move", i, sign, ax.color, {
+				adorn("CylinderHandleAdornment", ax.color),
+				adorn("ConeHandleAdornment", ax.color),
+			})
+		end
+		local ring = adorn("CylinderHandleAdornment", ax.color)
+		handle("rotate", i, 1, ax.color, { ring })
+	end
+	handle("free", 0, 1, Theme.cream, { adorn("BoxHandleAdornment", Theme.cream) })
+
 	self.sizer.MouseButton1Down:Connect(function()
 		self.resizing = self.joint ~= nil and self.resizeBegin ~= nil and self.resizeBegin(self.joint) == true
 	end)
@@ -3807,68 +3931,24 @@ function Gizmo.new()
 			self:refresh()
 		end
 	end)
+	self.sizer.MouseEnter:Connect(function()
+		self.hovering = true
+	end)
+	self.sizer.MouseLeave:Connect(function()
+		self.hovering = false
+	end)
 
-	-- quick tap falls through to whatever limb is behind, hold or drag grabs the handle
-	local HOLD, ROT_MIN, MOVE_MIN = 0.2, math.rad(1.5), 0.08
-	local function press()
-		self.pressAt = os.clock()
-	end
-	local function ready(amount, min)
-		if self.dragging then
-			return true
-		end
-		if not self.pressAt then
-			return false
-		end
-		if math.abs(amount) >= min or os.clock() - self.pressAt >= HOLD then
-			self.pressAt = nil
-			self:begin(false)
-		end
-		return self.dragging
-	end
-	local function lift()
-		if self.dragging then
-			self:finish()
-		elseif self.pressAt then
-			local quick = os.clock() - self.pressAt < HOLD
-			self.pressAt = nil
-			if quick and self.onClickThrough then
-				self.onClickThrough()
-			end
-		end
-	end
-	self.arcs.MouseButton1Down:Connect(press)
-	self.handles.MouseButton1Down:Connect(press)
-	self.arcs.MouseButton1Up:Connect(lift)
-	self.handles.MouseButton1Up:Connect(lift)
-	self.arcs.MouseDrag:Connect(function(axis, angle)
-		if not ready(angle, ROT_MIN) then
-			return
-		end
-		if self.snap > 0 then
-			local s = math.rad(self.snap)
-			angle = math.round(angle / s) * s
-		end
-		self:rotateBy(self.startAdorn:VectorToWorldSpace(Vector3.FromAxis(axis)), angle)
-	end)
-	self.handles.MouseDrag:Connect(function(face, dist)
-		if not ready(dist, MOVE_MIN) then
-			return
-		end
-		if self.snap > 0 then
-			local s = self.snap / 45
-			dist = math.round(dist / s) * s
-		end
-		self:moveBy(self.startAdorn:VectorToWorldSpace(Vector3.FromNormalId(face)) * dist)
-	end)
-	for _, h in { self.arcs, self.handles, self.sizer } do
-		h.MouseEnter:Connect(function()
-			self.hovering = true
-		end)
-		h.MouseLeave:Connect(function()
-			self.hovering = false
+	if mouse then
+		mouse.Move:Connect(function()
+			self:track()
 		end)
 	end
+	-- keeps the same size on screen while the camera moves
+	self.renderConn = RunService.PreRender:Connect(function()
+		if self.origin then
+			self:layout(false)
+		end
+	end)
 	return self
 end
 
@@ -3884,16 +3964,75 @@ function Gizmo:targetCF()
 	return partWorld, j.part1.Size
 end
 
+function Gizmo:showHandles(kind)
+	for _, h in self.handles do
+		local on = kind ~= nil and (h.kind == kind or (kind == "move" and h.kind == "free"))
+		for _, a in h.parts do
+			a.Visible = on
+		end
+	end
+	if kind == nil and self.hover then
+		self.hover = nil
+		self.hovering = false
+	end
+end
+
+function Gizmo:paint()
+	local active = self.drag and self.drag.h
+	for _, h in self.handles do
+		local lit = h == self.hover or h == active
+		local faded = active ~= nil and h ~= active
+		for _, a in h.parts do
+			a.Color3 = lit and h.color:Lerp(WHITE, 0.45) or h.color
+			a.Transparency = faded and 0.85 or (h.kind == "rotate" and 0.15 or 0)
+		end
+	end
+end
+
+-- sizes / places every handle around self.origin
+function Gizmo:layout(force)
+	local cam = workspace.CurrentCamera
+	local o, rot = self.origin, self.rot
+	local dist = (cam.CFrame.Position - o).Magnitude
+	local u = math.max(dist * math.tan(math.rad(cam.FieldOfView) / 2) * 2 * SIZE, 0.05)
+	if not force and self.lastU and math.abs(u - self.lastU) < self.lastU * 0.01 then
+		return
+	end
+	self.lastU = u
+	self.unit = u
+	for _, h in self.handles do
+		if h.kind == "move" then
+			local d = rot:VectorToWorldSpace(AXES[h.axis].dir) * h.sign
+			local shaft, tip = h.parts[1], h.parts[2]
+			shaft.Height = u * 0.72
+			shaft.Radius = u * 0.035
+			shaft.CFrame = facing(o + d * u * 0.56, d)
+			tip.Height = u * 0.3
+			tip.Radius = u * 0.1
+			tip.CFrame = facing(o + d * u * 0.92, d)
+		elseif h.kind == "rotate" then
+			local ring = h.parts[1]
+			ring.Radius = u
+			ring.InnerRadius = u * 0.93
+			ring.Height = u * 0.03
+			ring.CFrame = facing(o, rot:VectorToWorldSpace(AXES[h.axis].dir))
+		else
+			local cube = h.parts[1]
+			cube.Size = Vector3.one * u * 0.18
+			cube.CFrame = CFrame.new(o) * rot
+		end
+	end
+end
+
 -- moves the helper onto the target, aligned to the rig or the part
 function Gizmo:refresh()
 	local cf, size = self:targetCF()
 	if not cf then
 		self.helper.Parent = nil
 		self.box.Adornee = nil
-		self.arcs.Adornee = nil
-		self.handles.Adornee = nil
 		self.sizer.Adornee = nil
-		self.hovering = false
+		self.origin = nil
+		self:showHandles(nil)
 		return
 	end
 	if self.space == "Rig" and self.rigRotation then
@@ -3902,10 +4041,27 @@ function Gizmo:refresh()
 	self.helper.Size = size
 	self.helper.CFrame = cf
 	self.helper.Parent = workspace.CurrentCamera
-	self.box.Adornee = self.helper
-	self.arcs.Adornee = self.mode == "Rotate" and self.helper or nil
-	self.handles.Adornee = self.mode == "Move" and self.helper or nil
+	-- outline hugs the real part so it turns with it
+	self.box.Adornee = self.custom and self.custom.part or self.joint.part1
 	self.sizer.Adornee = self.mode == "Resize" and self.joint and self.helper or nil
+
+	-- rotation spins around the joint, so the rings sit there
+	local origin = cf.Position
+	if self.mode == "Rotate" and self.joint then
+		local base = self.frames(self.joint)
+		origin = (base * self.joint.pose).Position
+	end
+	self.origin = origin
+	self.rot = cf.Rotation
+	self:layout(true)
+	if self.mode == "Rotate" then
+		self:showHandles("rotate")
+	elseif self.mode == "Move" then
+		self:showHandles("move")
+	else
+		self:showHandles(nil)
+	end
+	self:paint()
 end
 
 function Gizmo:set(joint)
@@ -3929,6 +4085,96 @@ end
 function Gizmo:setSpace(space)
 	self.space = space
 	self:refresh()
+end
+
+-- press on a handle: wait to see if it's a tap or a grab
+function Gizmo:press(h)
+	if self.dragging or not self.origin then
+		return
+	end
+	local m = self.mouse
+	local ray = m.UnitRay
+	local o = self.origin
+	local p = { h = h, kind = h.kind, x = m.X, y = m.Y, at = os.clock(), o = o }
+	if h.kind == "move" then
+		p.dir = self.rot:VectorToWorldSpace(AXES[h.axis].dir) * h.sign
+		p.t0 = axisParam(ray, o, p.dir) or 0
+	elseif h.kind == "free" then
+		p.n = workspace.CurrentCamera.CFrame.LookVector
+		p.s0 = planeHit(ray, o, p.n)
+	else
+		p.n = self.rot:VectorToWorldSpace(AXES[h.axis].dir)
+		p.total = 0
+		-- ring seen edge-on, fall back to sideways mouse movement
+		if math.abs(ray.Direction:Dot(p.n)) > 0.12 then
+			local hit = planeHit(ray, o, p.n)
+			p.last = hit and hit - o
+		end
+		p.x0 = m.X
+	end
+	self.pending = p
+end
+
+function Gizmo:track()
+	local m = self.mouse
+	local p = self.pending
+	if p then
+		local far = math.abs(m.X - p.x) + math.abs(m.Y - p.y) >= PIXELS
+		if not far and os.clock() - p.at < HOLD then
+			return
+		end
+		self.pending = nil
+		self:begin(false)
+		if not self.dragging then
+			return
+		end
+		self.drag = p
+		self:paint()
+	end
+	local d = self.drag
+	if not (d and self.dragging) then
+		return
+	end
+	local ray = m.UnitRay
+	if d.kind == "move" then
+		local t = axisParam(ray, d.o, d.dir)
+		if not t then
+			return
+		end
+		local dist = t - d.t0
+		if self.snap > 0 then
+			local s = self.snap / 45
+			dist = math.round(dist / s) * s
+		end
+		self:moveBy(d.dir * dist)
+	elseif d.kind == "free" then
+		local hit = d.s0 and planeHit(ray, d.o, d.n)
+		if hit then
+			self:moveBy(hit - d.s0)
+		end
+	else
+		local angle
+		if d.last then
+			local hit = planeHit(ray, d.o, d.n)
+			if not hit then
+				return
+			end
+			local v = hit - d.o
+			if v.Magnitude < 1e-3 then
+				return
+			end
+			d.total += math.atan2(d.n:Dot(d.last:Cross(v)), d.last:Dot(v))
+			d.last = v
+			angle = d.total
+		else
+			angle = (m.X - d.x0) * 0.012
+		end
+		if self.snap > 0 then
+			local s = math.rad(self.snap)
+			angle = math.round(angle / s) * s
+		end
+		self:rotateBy(d.n, angle)
+	end
 end
 
 function Gizmo:begin(free)
@@ -3997,6 +4243,7 @@ function Gizmo:finish()
 		return
 	end
 	self.dragging = false
+	self.drag = nil
 	if not self.moved then
 		self:refresh()
 		return
@@ -4006,18 +4253,29 @@ function Gizmo:finish()
 	elseif self.onCommit then
 		self.onCommit()
 	end
+	self:refresh()
 end
 
 -- a click with no movement shouldn't key anything
 function Gizmo:cancel()
 	self.dragging = false
+	self.drag = nil
+	self:paint()
 end
 
+-- mouse up anywhere: end the drag, or treat a quick tap as a click on what's behind
 function Gizmo:release()
-	self:finish()
+	local p = self.pending
+	self.pending = nil
+	if self.dragging then
+		self:finish()
+	elseif p and os.clock() - p.at < HOLD and self.onClickThrough then
+		self.onClickThrough()
+	end
 end
 
 function Gizmo:destroy()
+	self.renderConn:Disconnect()
 	self.folder:Destroy()
 	self.helper:Destroy()
 end
@@ -5038,34 +5296,48 @@ local function placeInView(model)
 	model:PivotTo(model:GetPivot() + Vector3.new(0, spot.Y - bottom, 0))
 end
 
+-- texture objects only, putting the grid in a mesh texture makes it see-through
+local function addGrid(part)
+	for _, face in Enum.NormalId:GetEnumItems() do
+		local tex = Instance.new("Texture")
+		tex.Name = "KineticGrid"
+		tex.Texture = GRID
+		tex.Face = face
+		tex.StudsPerTileU = 1
+		tex.StudsPerTileV = 1
+		tex.Parent = part
+	end
+end
+
 -- baseplate look: grey parts with the grid on every face
 local function gridSkin(model)
 	local bodyColors = model:FindFirstChildOfClass("BodyColors")
 	if bodyColors then
 		bodyColors:Destroy()
 	end
-	local faces = Enum.NormalId:GetEnumItems()
 	for _, part in model:GetDescendants() do
 		if not part:IsA("BasePart") or part.Transparency >= 1 then
 			continue
 		end
 		part.Color = RIG_COLOR
 		part.Material = Enum.Material.SmoothPlastic
-		local mesh = part:FindFirstChildOfClass("SpecialMesh")
-		if part:IsA("MeshPart") then
-			part.TextureID = GRID
-		elseif mesh then
-			mesh.TextureId = GRID
-		else
-			for _, face in faces do
-				local tex = Instance.new("Texture")
-				tex.Name = "KineticGrid"
-				tex.Texture = GRID
-				tex.Face = face
-				tex.StudsPerTileU = 1
-				tex.StudsPerTileV = 1
-				tex.Parent = part
-			end
+		addGrid(part)
+	end
+end
+
+-- older kinetic rigs had the grid in the mesh texture (invisible head), fix those
+function Rig.repairSkin(model)
+	for _, d in model:GetDescendants() do
+		local part
+		if d:IsA("SpecialMesh") and d.TextureId == GRID then
+			d.TextureId = ""
+			part = d.Parent
+		elseif d:IsA("MeshPart") and d.TextureID == GRID then
+			d.TextureID = ""
+			part = d
+		end
+		if part and part:IsA("BasePart") and not part:FindFirstChild("KineticGrid") then
+			addGrid(part)
 		end
 	end
 end

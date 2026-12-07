@@ -31,6 +31,8 @@ function Gizmo.new()
 	self.joint = nil
 	self.onChange = nil
 	self.onCommit = nil
+	self.ikBegin = nil
+	self.ikMove = nil
 
 	local start, startPart, startBase
 	local function begin()
@@ -41,6 +43,9 @@ function Gizmo.new()
 		start = j.motor.Transform
 		startPart = j.part1.CFrame
 		startBase = j.motor.Part0.CFrame * j.motor.C0
+		if self.mode == "Move" and self.ikBegin then
+			self.ikBegin(j)
+		end
 	end
 	local function finish()
 		if start and self.onCommit then
@@ -84,6 +89,12 @@ function Gizmo.new()
 			dist = math.round(dist / s) * s
 		end
 		local worldDir = startPart:VectorToWorldSpace(Vector3.FromNormalId(face))
+		if self.ikMove and self.ikMove(j, worldDir * dist) then
+			if self.onChange then
+				self.onChange()
+			end
+			return
+		end
 		local localDir = startBase:VectorToObjectSpace(worldDir)
 		j.motor.Transform = CFrame.new(localDir * dist) * start
 		if self.onChange then

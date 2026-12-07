@@ -98,7 +98,9 @@ function Exporter.build(anim, joints, rootName)
 	end
 	local tracks = {}
 	for joint, track in anim.tracks do
-		tracks[joint] = bakeTrack(track)
+		if parentOf[joint] then
+			tracks[joint] = bakeTrack(track)
+		end
 	end
 	return buildSequence(anim, parentOf, rootName, tracks)
 end

@@ -1,61 +1,63 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><style>
 *{box-sizing:border-box;margin:0;font-family:"Montserrat","Segoe UI",Arial,sans-serif}
 body{background:#2a2a2a;padding:0}
-.w{width:1100px;height:380px;background:#111010;position:relative;color:#f1e9db;overflow:hidden;border:1px solid #333}
-.title{height:24px;background:#2d2d2d;color:#ccc;font-size:12px;padding:5px 10px}
-.top{height:40px;background:rgba(24,22,22,.88);display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #8a1624}
-.logo{font-weight:800;font-size:15px;margin-right:10px}.logo span{color:#8a1624}
+.w{width:1100px;height:560px;background:#111010;position:relative;color:#f1e9db;overflow:hidden;border:1px solid #333}
+.title{height:24px;margin-right:0;background:#2d2d2d;color:#ccc;font-size:12px;padding:5px 10px}
+.top{height:34px;margin-right:270px;font-size:0;background:rgba(24,22,22,.88);display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid #8a1624}
+.logo{font-weight:800;font-size:14px;margin-right:4px;white-space:nowrap}.logo span{color:#8a1624}
 .b{height:24px;padding:0 9px;border-radius:4px;font-size:11.5px;font-weight:700;display:flex;align-items:center;border:1px solid #342e2e;background:rgba(33,30,30,.88);white-space:nowrap}
 .p{background:#f1e9db;color:#111010;border-color:rgba(196,58,70,.65)}
 .a{background:#8a1624;border-color:rgba(196,58,70,.5)}
 .on{background:#8a1624;color:#f1e9db}
 .dim{color:#a8a096;font-size:12px}
-.box{height:24px;width:52px;border:1px solid #342e2e;border-radius:4px;background:#211e1e;font-size:12px;display:flex;align-items:center;justify-content:center}
-.body{position:absolute;top:65px;bottom:22px;left:0;right:0;padding:8px;display:flex;gap:8px}
+.box{height:24px;width:44px;flex:none;border:1px solid #342e2e;border-radius:4px;background:#211e1e;font-size:12px;display:flex;align-items:center;justify-content:center}
+.body{position:absolute;top:59px;bottom:18px;left:0;right:270px;padding:5px;display:flex}.tools{color:#f1e9db;position:absolute;right:0;top:0;bottom:0;width:266px;border-left:4px solid #2a2a2a;background:#111010}.tools .title{margin-bottom:6px}.tools .ins{width:auto;padding:0 6px}
 .tl{flex:1;background:rgba(24,22,22,.88);border:1px solid #342e2e;border-radius:5px;position:relative;overflow:hidden}
-.ruler{position:absolute;left:150px;right:6px;top:0;height:22px;background:rgba(33,30,30,.7)}
+.ruler{position:absolute;left:118px;right:5px;top:0;height:18px;background:rgba(33,30,30,.7)}
 .tick{position:absolute;bottom:0;width:1px;background:#a8a096}.tl .lab{position:absolute;top:2px;font-size:9.5px;color:#a8a096}
-.row{height:22px;display:flex;font-size:12px;color:#a8a096;align-items:center;position:relative}
+.row{height:18px;font-size:11px;display:flex;font-size:12px;color:#a8a096;align-items:center;position:relative}
 .row:nth-child(even){background:rgba(33,30,30,.5)}.row.sel{background:rgba(92,14,24,.8);color:#f1e9db;font-weight:700}
-.nm{width:150px;padding-left:9px}
-.d{position:absolute;width:9px;height:9px;background:#8a1624;transform:rotate(45deg);border:1px solid rgba(241,233,219,.4);top:6px}
+.nm{width:118px;padding-left:9px}
+.d{position:absolute;width:8px;height:8px;top:5px !important;background:#8a1624;transform:rotate(45deg);border:1px solid rgba(241,233,219,.4);top:6px}
 .d.s{background:#f1e9db;border-color:#c43a46}
 .ph{position:absolute;top:0;bottom:0;width:2px;background:#f1e9db}.ph:before{content:"";position:absolute;width:10px;height:10px;background:#8a1624;left:-4px;border-radius:2px}
 .ins{width:240px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
 .sec{background:rgba(24,22,22,.88);border:1px solid #342e2e;border-radius:5px;padding:7px 8px}
 .h{font-size:9.5px;color:#c43a46;font-weight:800;margin-bottom:5px;letter-spacing:.5px}
 .g{display:grid;grid-template-columns:1fr 1fr;gap:5px}.g .b{justify-content:center}
-.hint{position:absolute;bottom:0;left:0;right:0;height:22px;background:rgba(24,22,22,.88);font-size:11px;color:#a8a096;padding:4px 10px}
-</style></head><body><div class="w">
-<div class="title">Kinetic Animator</div>
+.hint{position:absolute;bottom:0;left:0;right:270px;height:18px;font-size:10px;padding:3px 10px;background:rgba(24,22,22,.88);font-size:11px;color:#a8a096;padding:4px 10px}
+.sp{background:rgba(33,30,30,.8)!important;color:#f1e9db;font-weight:700}.ev{transform:none!important;border-radius:50%}.cam{background:#a8a096}</style></head><body><div class="w">
+<div class="title" style="margin-right:270px">Kinetic Animator</div>
 <div class="top"><div class="logo">KINETIC <span>ANIMATOR</span></div>
 <div class="b">Spawn Rig &nbsp;v</div><div class="b">Use Selected</div><div class="b">Make Animatable</div>
-<div class="dim">Kinetic_R7 &nbsp;[R7]</div><div style="width:14px"></div>
+<div class="dim" style="white-space:nowrap">R7 rig</div><div style="width:14px"></div>
 <div class="b">|&lt;</div><div class="b p" style="width:62px;justify-content:center">Pause</div><div class="b">Stop</div>
 <div style="width:52px;text-align:center;font-weight:700;font-size:12px">0.85s</div><div class="box">2</div><div class="b">1x &nbsp;v</div>
 <div style="width:10px"></div><div class="b a">Export</div></div>
 <div class="body"><div class="tl">
-<div style="height:22px;font-size:10px;color:#c43a46;font-weight:800;padding:5px 9px">JOINTS</div>
+<div style="height:18px;font-size:9px;color:#c43a46;font-weight:800;padding:4px 9px">TRACKS</div>
 <div class="ruler" id="ruler"></div>
 <div id="rows"></div>
-<div class="ph" style="left:calc(150px + (100% - 156px)*0.425)"></div>
+<div class="ph" style="left:calc(118px + (100% - 123px)*0.425)"></div>
 </div>
-<div class="ins">
-<div class="sec"><div class="h">JOINT</div><div style="font-weight:700;font-size:13px;margin-bottom:5px">Torso</div>
-<div class="g"><div class="b p">Key Joint</div><div class="b">Key All</div><div class="b">Delete Key</div><div class="b">Reset Joint</div></div></div>
-<div class="sec"><div class="h">EASING</div><div class="dim" style="font-size:11px;margin-bottom:5px">key at 1.00s</div>
-<div class="g"><div class="b">Back &nbsp;v</div><div class="b">Out &nbsp;v</div></div></div>
-<div class="sec"><div class="h">POSE</div><div class="g"><div class="b">Copy Pose</div><div class="b">Paste Pose</div></div></div>
-<div class="sec"><div class="h">TOOLS</div><div class="g"><div class="b on">Rotate</div><div class="b">Move</div><div class="b">15 &nbsp;v</div></div></div>
 </div></div>
-<div class="hint">drag to move key &nbsp;| &nbsp;right click to delete &nbsp;| &nbsp;Back Out</div>
-</div>
+<div class="hint">IK on: select a hand / foot / arm / leg and drag the arrows</div>
+<div class="tools"><div class="title">Kinetic Tools</div><div class="ins">
+<div class="sec"><div class="h">KEYS</div><div style="font-weight:700;font-size:12px;margin-bottom:5px">Left Arm</div>
+<div class="g"><div class="b p">Key Joint</div><div class="b">Key All</div><div class="b">Delete Key</div><div class="b">Reset Joint</div></div></div>
+<div class="sec"><div class="h">EASING</div><div class="g"><div class="b">Back &nbsp;v</div><div class="b">Out &nbsp;v</div></div></div>
+<div class="sec"><div class="h">POSING</div><div class="g"><div class="b">Rotate</div><div class="b on">Move</div><div class="b on">IK</div><div class="b">15 &nbsp;v</div>
+<div class="b">Mirror Flip</div><div class="b">Left &gt; Right</div></div></div>
+<div class="sec"><div class="h">ONION SKIN</div><div class="g"><div class="b on">Onion Skin</div><div class="b">Keys &nbsp;v</div><div class="b">Crimson &nbsp;v</div><div class="b">Blue &nbsp;v</div></div></div>
+<div class="sec"><div class="h">CAMERA</div><div class="g"><div class="b p">Key Camera</div><div class="b on">Camera View</div></div></div>
+<div class="sec"><div class="h">VFX</div><div class="g"><div class="b">Impact Burst &nbsp;v</div><div class="b">0.5s &nbsp;v</div><div class="b p">Add VFX</div><div class="b">Preview</div></div></div>
+</div></div></div>
 <script>
 const r=document.getElementById('ruler');
 for(let i=0;i<=8;i++){const t=i*0.25,maj=t%1==0||t%0.5==0;const k=document.createElement('div');k.className='tick';k.style.left=(t/2*100)+'%';k.style.height=(maj?9:5)+'px';if(!maj)k.style.background='#342e2e';r.appendChild(k);
 if(t%0.5==0){const l=document.createElement('div');l.className='lab';l.style.left='calc('+(t/2*100)+'% + 3px)';l.textContent=t+'s';r.appendChild(l);}}
-const joints=[["Hips",[0,0.5,1,1.5,2]],["Torso",[0,1,2]],["Head",[0,0.6,1.2,2]],["Left Arm",[0,0.5,1,1.5,2]],["Right Arm",[0,0.5,1,1.5,2]],["Left Leg",[0,1,2]],["Right Leg",[0,1,2]]];
+const joints=[["Camera",[0,1,2]],["VFX / SFX",[0.5,1.2]],["Hips",[0,0.5,1,1.5,2]],["Torso",[0,1,2]],["Head",[0,0.6,1.2,2]],["Left Arm",[0,0.5,1,1.5,2]],["Right Arm",[0,0.5,1,1.5,2]],["Left Leg",[0,1,2]],["Right Leg",[0,1,2]]];
 const rows=document.getElementById('rows');
-joints.forEach(([n,ks])=>{const row=document.createElement('div');row.className='row'+(n=='Torso'?' sel':'');row.innerHTML='<div class="nm">'+n+'</div>';
-ks.forEach(t=>{const d=document.createElement('div');d.className='d'+(n=='Torso'&&t==1?' s':'');d.style.left='calc(150px + (100% - 156px)*'+(t/2)+' - 4px)';row.appendChild(d)});rows.appendChild(row)});
+joints.forEach(([n,ks])=>{const row=document.createElement('div');row.className='row'+(n=='Left Arm'?' sel':'')+(n=='Camera'||n=='VFX / SFX'?' sp':'');row.innerHTML='<div class="nm">'+n+'</div>';
+ks.forEach(t=>{const d=document.createElement('div');d.className='d'+(n=='Left Arm'&&t==1?' s':'')+(n=='VFX / SFX'?' ev':'')+(n=='Camera'?' cam':'');d.style.left='calc(118px + (100% - 123px)*'+(t/2)+' - 4px)';row.appendChild(d)});rows.appendChild(row)});
 </script></body></html>

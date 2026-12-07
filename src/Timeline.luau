@@ -1,17 +1,18 @@
 local Theme = require(script.Parent.Theme)
 local Ui = require(script.Parent.Ui)
+local AnimData = require(script.Parent.AnimData)
 
 local new = Ui.new
 local Timeline = {}
 Timeline.__index = Timeline
 
-local NAME_W = 150
-local ROW_H = 22
-local RULER_H = 22
+local NAME_W = 118
+local ROW_H = 18
+local RULER_H = 18
 
--- ctx: getState, scrub(t), selectJoint(name), selectKey(joint, key), moveKey(joint, key, t, final), deleteKey(joint, key)
+-- ctx: getState, scrub(t), selectJoint(name), selectKey(lane, key), moveKey(lane, key, t, final), deleteKey(lane, key)
 function Timeline.new(parent, ctx)
-	local self = setmetatable({ ctx = ctx, rows = {} }, Timeline)
+	local self = setmetatable({ ctx = ctx }, Timeline)
 
 	self.frame = new("Frame", {
 		BackgroundColor3 = Theme.panel,
@@ -21,7 +22,7 @@ function Timeline.new(parent, ctx)
 		Parent = parent,
 	}, { Ui.corner(5), Ui.stroke(Theme.line, 0.3) })
 
-	local corner = Ui.label("  JOINTS", 10, Theme.redHint, true)
+	local corner = Ui.label("  TRACKS", 9, Theme.redHint, true)
 	corner.AutomaticSize = Enum.AutomaticSize.None
 	corner.Size = UDim2.fromOffset(NAME_W, RULER_H)
 	corner.Parent = self.frame
@@ -33,10 +34,10 @@ function Timeline.new(parent, ctx)
 		BackgroundTransparency = 0.3,
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(NAME_W, 0),
-		Size = UDim2.new(1, -NAME_W - 6, 0, RULER_H),
+		Size = UDim2.new(1, -NAME_W - 5, 0, RULER_H),
 		Parent = self.frame,
 	})
-	Ui.hint(self.ruler, "click or drag here to scrub through time")
+	Ui.hint(self.ruler, "click or drag to scrub through time")
 
 	self.scroll = new("ScrollingFrame", {
 		BackgroundTransparency = 1,
@@ -45,37 +46,36 @@ function Timeline.new(parent, ctx)
 		Size = UDim2.new(1, 0, 1, -RULER_H),
 		CanvasSize = UDim2.new(),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
-		ScrollBarThickness = 6,
+		ScrollBarThickness = 5,
 		ScrollBarImageColor3 = Theme.crimson,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
 		Parent = self.frame,
 	}, { new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }) })
 
-	self.empty = Ui.label("spawn a rig or select one, then hit Use Selected", 13, Theme.creamDim)
+	self.empty = Ui.label("spawn a rig or select one, then hit Use Selected", 12, Theme.creamDim)
 	self.empty.AutomaticSize = Enum.AutomaticSize.None
 	self.empty.Size = UDim2.new(1, 0, 1, -RULER_H)
 	self.empty.Position = UDim2.fromOffset(0, RULER_H)
 	self.empty.TextXAlignment = Enum.TextXAlignment.Center
 	self.empty.Parent = self.frame
 
-	local laneArea = new("Frame", {
+	self.laneArea = new("Frame", {
 		BackgroundTransparency = 1,
 		Position = UDim2.fromOffset(NAME_W, 0),
-		Size = UDim2.new(1, -NAME_W - 6, 1, 0),
+		Size = UDim2.new(1, -NAME_W - 5, 1, 0),
 		ZIndex = 5,
 		Parent = self.frame,
 	})
-	self.laneArea = laneArea
 	self.playhead = new("Frame", {
 		BackgroundColor3 = Theme.cream,
 		BorderSizePixel = 0,
-		Size = UDim2.new(0, 2, 1, 0),
+		Size = UDim2.new(0, 1, 1, 0),
 		ZIndex = 6,
-		Parent = laneArea,
+		Parent = self.laneArea,
 	}, {
 		new("Frame", {
 			BackgroundColor3 = Theme.crimson,
-			Size = UDim2.fromOffset(10, 10),
+			Size = UDim2.fromOffset(9, 9),
 			Position = UDim2.fromOffset(-4, 0),
 			BorderSizePixel = 0,
 			ZIndex = 7,
@@ -97,12 +97,11 @@ end
 function Timeline:timeAt(x)
 	local st = self.ctx.getState()
 	local a = (x - self.laneArea.AbsolutePosition.X) / math.max(self.laneArea.AbsoluteSize.X, 1)
-	local t = math.clamp(a, 0, 1) * st.anim.length
-	return math.round(t * st.anim.fps) / st.anim.fps
+	return AnimData.snap(st.anim, math.clamp(a, 0, 1) * st.anim.length)
 end
 
 function Timeline:setPlayhead(t, length)
-	self.playhead.Position = UDim2.new(t / length, -1, 0, 0)
+	self.playhead.Position = UDim2.new(t / length, 0, 0, 0)
 end
 
 function Timeline:drawRuler(length)
@@ -110,25 +109,81 @@ function Timeline:drawRuler(length)
 		c:Destroy()
 	end
 	local step = length <= 3 and 0.25 or length <= 8 and 0.5 or length <= 20 and 1 or 5
-	local n = math.floor(length / step + 1e-6)
-	for i = 0, n do
+	for i = 0, math.floor(length / step + 1e-6) do
 		local t = i * step
-		local major = math.abs(t - math.round(t)) < 1e-6 or step >= 1
+		local major = step >= 1 or math.abs(t * 2 - math.round(t * 2)) < 1e-6
 		new("Frame", {
 			BackgroundColor3 = major and Theme.creamDim or Theme.line,
 			BorderSizePixel = 0,
-			Position = UDim2.new(t / length, 0, 1, major and -9 or -5),
-			Size = UDim2.new(0, 1, 0, major and 9 or 5),
+			Position = UDim2.new(t / length, 0, 1, major and -7 or -4),
+			Size = UDim2.new(0, 1, 0, major and 7 or 4),
 			Parent = self.ruler,
 		})
 		if major then
-			local l = Ui.label(string.format("%gs", t), 10, Theme.creamDim)
+			local l = Ui.label(string.format("%gs", t), 9, Theme.creamDim)
 			l.AutomaticSize = Enum.AutomaticSize.None
-			l.Size = UDim2.fromOffset(30, 12)
+			l.Size = UDim2.fromOffset(30, 10)
 			l.Position = UDim2.new(t / length, 3, 0, 1)
 			l.Parent = self.ruler
 		end
 	end
+end
+
+function Timeline:lanes(st)
+	local lanes = {
+		{ id = "@camera", label = "Camera", keys = st.anim.tracks["@camera"] or {}, special = true },
+		{ id = "@events", label = "VFX / SFX", keys = st.anim.events, special = true },
+	}
+	for _, j in st.joints do
+		table.insert(lanes, { id = j.name, label = j.name, keys = st.anim.tracks[j.name] or {} })
+	end
+	return lanes
+end
+
+function Timeline:keyButton(lane, key, length, st)
+	local isSel = st.selKey == key
+	local isEvent = lane.id == "@events"
+	local color = Theme.crimson
+	if lane.id == "@camera" then
+		color = Theme.creamDim
+	elseif isEvent and key.kind == "sfx" then
+		color = Color3.fromRGB(205, 160, 90)
+	end
+	local d = new("TextButton", {
+		AutoButtonColor = false,
+		Text = "",
+		BackgroundColor3 = isSel and Theme.cream or color,
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(8, 8),
+		Position = UDim2.new(key.t / length, -4, 0.5, -4),
+		Rotation = (isEvent or key.style == "Constant") and 0 or 45,
+		ZIndex = 3,
+	}, {
+		Ui.stroke(isSel and Theme.redHint or Theme.cream, isSel and 0 or 0.65),
+		isEvent and Ui.corner(4) or nil,
+	})
+	local info = isEvent and ((key.kind == "vfx" and "vfx: " or "sfx: ") .. tostring(key.name)) or (key.style .. " " .. key.dir)
+	Ui.hint(d, string.format("%.2fs  |  %s  |  drag to move, right click to delete", key.t, info))
+	d.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton2 then
+			self.ctx.deleteKey(lane.id, key)
+		elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
+			self.ctx.selectKey(lane.id, key)
+			local moved = false
+			Ui.beginDrag(function(pos)
+				local t = self:timeAt(pos.X)
+				if t ~= key.t then
+					moved = true
+					self.ctx.moveKey(lane.id, key, t, false)
+				end
+			end, function()
+				if moved then
+					self.ctx.moveKey(lane.id, key, key.t, true)
+				end
+			end)
+		end
+	end)
+	return d
 end
 
 function Timeline:rebuild()
@@ -138,7 +193,6 @@ function Timeline:rebuild()
 			c:Destroy()
 		end
 	end
-	self.rows = {}
 	self.empty.Visible = st.rig == nil
 	self.playhead.Visible = st.rig ~= nil
 	if not st.rig then
@@ -147,13 +201,14 @@ function Timeline:rebuild()
 	local length = st.anim.length
 	self:drawRuler(length)
 
-	for i, j in st.joints do
-		local selected = st.selJoint == j.name
+	for i, lane in self:lanes(st) do
+		local selected = st.selJoint == lane.id
+		local bg = lane.special and Theme.panel2 or (i % 2 == 0 and Theme.panel2 or Theme.panel)
 		local row = new("Frame", {
-			BackgroundColor3 = selected and Theme.crimsonDark or (i % 2 == 0 and Theme.panel2 or Theme.panel),
-			BackgroundTransparency = selected and 0.2 or 0.5,
+			BackgroundColor3 = selected and Theme.crimsonDark or bg,
+			BackgroundTransparency = selected and 0.2 or (lane.special and 0.2 or 0.5),
 			BorderSizePixel = 0,
-			Size = UDim2.new(1, -6, 0, ROW_H),
+			Size = UDim2.new(1, -5, 0, ROW_H),
 			LayoutOrder = i,
 			Parent = self.scroll,
 		})
@@ -161,57 +216,27 @@ function Timeline:rebuild()
 			AutoButtonColor = false,
 			BackgroundTransparency = 1,
 			Size = UDim2.new(0, NAME_W, 1, 0),
-			Text = "  " .. j.name,
+			Text = "  " .. lane.label,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			TextTruncate = Enum.TextTruncate.AtEnd,
-			TextColor3 = selected and Theme.cream or Theme.creamDim,
-			TextSize = 12,
-			FontFace = selected and Theme.fontBold or Theme.font,
+			TextColor3 = (selected or lane.special) and Theme.cream or Theme.creamDim,
+			TextSize = 11,
+			FontFace = (selected or lane.special) and Theme.fontBold or Theme.font,
 			Parent = row,
 		})
-		nameBtn.Activated:Connect(function()
-			self.ctx.selectJoint(j.name)
-		end)
-		local lane = new("Frame", {
+		if not lane.special then
+			nameBtn.Activated:Connect(function()
+				self.ctx.selectJoint(lane.id)
+			end)
+		end
+		local laneFrame = new("Frame", {
 			BackgroundTransparency = 1,
 			Position = UDim2.fromOffset(NAME_W, 0),
 			Size = UDim2.new(1, -NAME_W, 1, 0),
 			Parent = row,
 		})
-
-		for _, key in st.anim.tracks[j.name] or {} do
-			local isSel = st.selKey == key
-			local d = new("TextButton", {
-				AutoButtonColor = false,
-				Text = "",
-				BackgroundColor3 = isSel and Theme.cream or Theme.crimson,
-				BorderSizePixel = 0,
-				Size = UDim2.fromOffset(9, 9),
-				Position = UDim2.new(key.t / length, -4, 0.5, -4),
-				Rotation = key.style == "Constant" and 0 or 45,
-				ZIndex = 3,
-				Parent = lane,
-			}, { Ui.stroke(isSel and Theme.redHint or Theme.cream, isSel and 0 or 0.6) })
-			Ui.hint(d, "drag to move key  |  right click to delete  |  " .. key.style .. " " .. key.dir)
-			d.InputBegan:Connect(function(input)
-				if input.UserInputType == Enum.UserInputType.MouseButton2 then
-					self.ctx.deleteKey(j.name, key)
-				elseif input.UserInputType == Enum.UserInputType.MouseButton1 then
-					self.ctx.selectKey(j.name, key)
-					local moved = false
-					Ui.beginDrag(function(pos)
-						local t = self:timeAt(pos.X)
-						if t ~= key.t then
-							moved = true
-							self.ctx.moveKey(j.name, key, t, false)
-						end
-					end, function()
-						if moved then
-							self.ctx.moveKey(j.name, key, key.t, true)
-						end
-					end)
-				end
-			end)
+		for _, key in lane.keys do
+			self:keyButton(lane, key, length, st).Parent = laneFrame
 		end
 	end
 	self:setPlayhead(st.time, length)

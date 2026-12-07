@@ -1,7 +1,8 @@
 local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local Selection = game:GetService("Selection")
 local RunService = game:GetService("RunService")
-local ServerStorage = game:GetService("ServerStorage")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
 
 local Theme = require(script.Theme)
 local Ui = require(script.Ui)
@@ -12,20 +13,34 @@ local Rig = require(script.Rig)
 local Exporter = require(script.Exporter)
 local Gizmo = require(script.Gizmo)
 local Timeline = require(script.Timeline)
+local Onion = require(script.Onion)
+local Pose = require(script.Pose)
+local Effects = require(script.Effects)
 
+local VERSION = "1.0.0"
 local new = Ui.new
 
 local toolbar = plugin:CreateToolbar("Kinetic")
-local openButton = toolbar:CreateButton("Kinetic Animator", "Open Kinetic Animator", "")
-openButton.ClickableWhenViewportHidden = true
+local animButton = toolbar:CreateButton("Kinetic Animator", "Open the timeline", "")
+local toolsButton = toolbar:CreateButton("Kinetic Tools", "Open the tools panel", "")
+animButton.ClickableWhenViewportHidden = true
+toolsButton.ClickableWhenViewportHidden = true
 
-local info = DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Bottom, false, false, 980, 340, 720, 260)
-local okAsync, asyncWidget = pcall(function()
-	return plugin:CreateDockWidgetPluginGuiAsync("KineticAnimator", info)
-end)
-local widget = okAsync and asyncWidget or plugin:CreateDockWidgetPluginGui("KineticAnimator", info)
-widget.Title = "Kinetic Animator"
-widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+local function makeWidget(id, title, dock, w, h, minW, minH)
+	local info = DockWidgetPluginGuiInfo.new(dock, false, false, w, h, minW, minH)
+	local ok, widget = pcall(function()
+		return plugin:CreateDockWidgetPluginGuiAsync(id, info)
+	end)
+	if not ok then
+		widget = plugin:CreateDockWidgetPluginGui(id, info)
+	end
+	widget.Title = title
+	widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	return widget
+end
+
+local animWidget = makeWidget("KineticAnimator", "Kinetic Animator", Enum.InitialDockState.Bottom, 900, 260, 560, 160)
+local toolsWidget = makeWidget("KineticTools", "Kinetic Tools", Enum.InitialDockState.Right, 260, 520, 220, 200)
 
 local state = {
 	rig = nil,
@@ -38,82 +53,104 @@ local state = {
 	playing = false,
 	speed = 1,
 	selJoint = nil,
+	selLane = nil,
 	selKey = nil,
 	defStyle = "Cubic",
 	defDir = "InOut",
 	clipboard = nil,
+	ikOn = false,
+	camView = false,
+	savedCam = nil,
+	vfxPreset = Effects.presetNames[1],
+	vfxDur = 0.5,
+	sfxName = Effects.soundNames[1],
+	sfxCustom = "",
+	sfxVol = 0.5,
 }
 
 local gizmo = Gizmo.new()
+local onion = Onion.new()
 local timeline
 local refreshInspector, updateTransport
 
--- layout
-local root = new("Frame", {
-	BackgroundColor3 = Theme.bg,
-	BorderSizePixel = 0,
-	Size = UDim2.fromScale(1, 1),
-	Parent = widget,
-})
-Ui.overlay = new("Frame", {
-	BackgroundTransparency = 1,
-	Size = UDim2.fromScale(1, 1),
-	ZIndex = 40,
-	Parent = root,
-})
+local function makeRoot(widget)
+	local root = new("Frame", {
+		BackgroundColor3 = Theme.bg,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		Parent = widget,
+	})
+	new("Frame", {
+		Name = "Overlay",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 40,
+		Parent = root,
+	})
+	return root
+end
 
-local topBar = new("Frame", {
+-- timeline window
+local animRoot = makeRoot(animWidget)
+Ui.overlay = animRoot.Overlay
+
+local topBar = new("ScrollingFrame", {
 	BackgroundColor3 = Theme.panel,
 	BackgroundTransparency = Theme.glass,
 	BorderSizePixel = 0,
-	Size = UDim2.new(1, 0, 0, 40),
-	Parent = root,
-}, { Ui.padding(10, 0), Ui.list(Enum.FillDirection.Horizontal, 6) })
+	Size = UDim2.new(1, 0, 0, 34),
+	CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.X,
+	ScrollingDirection = Enum.ScrollingDirection.X,
+	ScrollBarThickness = 2,
+	ScrollBarImageColor3 = Theme.crimson,
+	Parent = animRoot,
+}, { Ui.padding(8, 0), Ui.list(Enum.FillDirection.Horizontal, 5) })
 new("Frame", {
 	BackgroundColor3 = Theme.crimson,
 	BorderSizePixel = 0,
-	Position = UDim2.new(0, 0, 0, 40),
+	Position = UDim2.new(0, 0, 0, 34),
 	Size = UDim2.new(1, 0, 0, 1),
-	Parent = root,
+	Parent = animRoot,
 })
 
 local hintBar = new("TextLabel", {
 	BackgroundColor3 = Theme.panel,
 	BackgroundTransparency = Theme.glass,
 	BorderSizePixel = 0,
-	Position = UDim2.new(0, 0, 1, -22),
-	Size = UDim2.new(1, 0, 0, 22),
+	Position = UDim2.new(0, 0, 1, -18),
+	Size = UDim2.new(1, 0, 0, 18),
 	Text = "",
 	TextColor3 = Theme.creamDim,
-	TextSize = 11,
+	TextSize = 10,
 	FontFace = Theme.font,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Parent = root,
-}, { Ui.padding(10, 0) })
-
-local body = new("Frame", {
-	BackgroundTransparency = 1,
-	Position = UDim2.fromOffset(0, 41),
-	Size = UDim2.new(1, 0, 1, -63),
-	Parent = root,
-}, { Ui.padding(8, 8) })
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Parent = animRoot,
+}, { Ui.padding(8, 0) })
 
 local timelineHolder = new("Frame", {
 	BackgroundTransparency = 1,
-	Size = UDim2.new(1, -248, 1, 0),
-	Parent = body,
-})
+	Position = UDim2.fromOffset(0, 35),
+	Size = UDim2.new(1, 0, 1, -53),
+	Parent = animRoot,
+}, { Ui.padding(5, 5) })
+
+-- tools window
+local toolsRoot = makeRoot(toolsWidget)
 local inspector = new("ScrollingFrame", {
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
-	Position = UDim2.new(1, -240, 0, 0),
-	Size = UDim2.new(0, 240, 1, 0),
+	Size = UDim2.fromScale(1, 1),
 	CanvasSize = UDim2.new(),
 	AutomaticCanvasSize = Enum.AutomaticSize.Y,
 	ScrollBarThickness = 3,
 	ScrollBarImageColor3 = Theme.crimson,
-	Parent = body,
-}, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
+	Parent = toolsRoot,
+}, {
+	Ui.padding(6, 6),
+	new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }),
+})
 
 local idleHint = "spawn a rig or select one in the world, then hit Use Selected"
 local function setHint(text)
@@ -132,9 +169,25 @@ local function flash(text)
 end
 
 -- core
+local function applyCamera()
+	if not (state.camView and state.rig) then
+		return
+	end
+	local cf, fov = AnimData.sampleCamera(state.anim.tracks["@camera"], state.time)
+	if cf then
+		local cam = workspace.CurrentCamera
+		cam.CFrame = state.root.CFrame * cf
+		cam.FieldOfView = fov
+	end
+end
+
 local function applyPose()
 	for _, j in state.joints do
 		j.motor.Transform = AnimData.sample(state.anim.tracks[j.name], state.time) or CFrame.identity
+	end
+	applyCamera()
+	if state.rig then
+		onion:update(state)
 	end
 end
 
@@ -160,6 +213,18 @@ local function commit(label, fn)
 	refreshAll()
 end
 
+local function record(label, fn)
+	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: " .. label)
+	local ok, a, b = pcall(fn)
+	if rec then
+		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
+	end
+	if not ok then
+		warn("[kinetic] " .. tostring(a))
+	end
+	return ok, a, b
+end
+
 local function resetRig()
 	for _, j in state.joints do
 		if j.motor.Parent then
@@ -177,10 +242,37 @@ end
 
 local function selectJoint(name)
 	state.selJoint = name
+	state.selLane = name
 	state.selKey = nil
 	gizmo:set(name and state.jointByName[name] or nil)
 	timeline:rebuild()
 	refreshInspector()
+end
+
+local function vfxFolder(create)
+	local f = state.rig and state.rig:FindFirstChild("KineticVFX")
+	if not f and create and state.rig then
+		f = Instance.new("Folder")
+		f.Name = "KineticVFX"
+		f.Parent = state.rig
+	end
+	return f
+end
+
+local function previewEvent(e)
+	if not state.rig then
+		return
+	end
+	if e.kind == "vfx" then
+		local folder = vfxFolder(false)
+		local template = folder and folder:FindFirstChild(e.name)
+		local part = (e.part and state.rig:FindFirstChild(e.part, true)) or state.root
+		if template and part and part:IsA("BasePart") then
+			Effects.fire(template, part, e.dur or 0.5)
+		end
+	elseif e.kind == "sfx" then
+		Effects.playSound(e.id, e.vol, e.pitch)
+	end
 end
 
 local function loadRig(model)
@@ -188,7 +280,7 @@ local function loadRig(model)
 	state.rig = model
 	state.joints, state.root = {}, nil
 	state.jointByName, state.jointByPart = {}, {}
-	state.selJoint, state.selKey = nil, nil
+	state.selJoint, state.selLane, state.selKey = nil, nil, nil
 	gizmo:set(nil)
 	if model then
 		state.joints, state.root = Rig.getJoints(model)
@@ -203,20 +295,53 @@ local function loadRig(model)
 		state.anim = AnimData.new()
 	end
 	state.time = 0
+	onion:build(state)
 	refreshAll()
 end
 
-local function autoKey()
-	local j = state.jointByName[state.selJoint]
-	if not j then
-		return
-	end
-	commit("Pose", function()
-		state.selKey = AnimData.setKey(state.anim, j.name, state.time, j.motor.Transform, state.defStyle, state.defDir)
+local function keyJoints(label, names)
+	commit(label, function()
+		for _, name in names do
+			local j = state.jointByName[name]
+			if j then
+				local k = AnimData.setKey(state.anim, name, state.time, j.motor.Transform, state.defStyle, state.defDir)
+				if name == state.selJoint then
+					state.selKey = k
+					state.selLane = name
+				end
+			end
+		end
 	end)
 end
 
-gizmo.onCommit = autoKey
+-- ik hooks
+local ikChain, ikStartTip
+gizmo.ikBegin = function(j)
+	ikChain = nil
+	if state.ikOn then
+		ikChain = Pose.ikChain(state, j.name)
+		ikStartTip = Pose.ikTip(state, ikChain)
+	end
+end
+gizmo.ikMove = function(_, offset)
+	if not (state.ikOn and ikChain) then
+		return false
+	end
+	Pose.ikSolve(state, ikChain, ikStartTip + offset)
+	return true
+end
+gizmo.onCommit = function()
+	if ikChain then
+		local names = {}
+		for _, j in ikChain do
+			table.insert(names, j.name)
+		end
+		ikChain = nil
+		keyJoints("IK Pose", names)
+	elseif state.selJoint then
+		keyJoints("Pose", { state.selJoint })
+	end
+end
 
 -- playback
 local playConn
@@ -226,6 +351,15 @@ local function stopLoop()
 		playConn = nil
 	end
 end
+
+local function fireEvents(from, to)
+	for _, e in state.anim.events do
+		if e.t > from and e.t <= to then
+			previewEvent(e)
+		end
+	end
+end
+
 local function play(on)
 	state.playing = on
 	stopLoop()
@@ -233,10 +367,13 @@ local function play(on)
 		if state.time >= state.anim.length then
 			state.time = 0
 		end
+		local last = state.time - 1e-3
 		playConn = RunService.PreRender:Connect(function(dt)
 			local t = state.time + dt * state.speed
 			local len = state.anim.length
 			if t >= len then
+				fireEvents(last, len)
+				last = -1
 				if state.anim.loop then
 					t %= len
 				else
@@ -245,10 +382,15 @@ local function play(on)
 					stopLoop()
 				end
 			end
+			fireEvents(last, t)
+			last = t
 			setTime(t)
 		end)
 	end
 	updateTransport()
+	if state.rig then
+		onion:update(state)
+	end
 end
 
 gizmo.onChange = function()
@@ -257,7 +399,7 @@ gizmo.onChange = function()
 	end
 end
 
--- world clicking picks parts
+-- picking parts in the world
 local mouse = plugin:GetMouse()
 mouse.Button1Up:Connect(function()
 	gizmo:release()
@@ -282,11 +424,13 @@ mouse.Button1Down:Connect(function()
 	end
 end)
 
-widget.WindowFocused:Connect(function()
-	if state.rig then
-		plugin:Activate(true)
-	end
-end)
+for _, w in { animWidget, toolsWidget } do
+	w.WindowFocused:Connect(function()
+		if state.rig then
+			plugin:Activate(true)
+		end
+	end)
+end
 
 -- top bar
 local order = 0
@@ -300,32 +444,28 @@ local function spacer(w)
 	return add(new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(w, 1) }))
 end
 
-local logo = add(new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 40), AutomaticSize = Enum.AutomaticSize.X }, {
-	Ui.list(Enum.FillDirection.Horizontal, 4),
+local logo = add(new("Frame", { BackgroundTransparency = 1, Size = UDim2.fromOffset(0, 34), AutomaticSize = Enum.AutomaticSize.X }, {
+	Ui.list(Enum.FillDirection.Horizontal, 3),
 }))
-local l1 = Ui.label("KINETIC", 15, Theme.cream, true)
-l1.Parent = logo
-local l2 = Ui.label("ANIMATOR", 15, Theme.crimson, true)
+Ui.label("KINETIC", 14, Theme.cream, true).Parent = logo
+local l2 = Ui.label("ANIMATOR", 14, Theme.crimson, true)
 l2.LayoutOrder = 1
 l2.Parent = logo
-spacer(10)
+spacer(6)
 
 add((Ui.dropdown(Rig.spawnKinds, "Spawn Rig", "spawn a fresh rig in front of the camera", function(kind)
-	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: Spawn " .. kind)
-	local ok, model = pcall(Rig.spawn, kind)
-	if rec then
-		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
-	end
+	local ok, model = record("Spawn " .. kind, function()
+		return Rig.spawn(kind)
+	end)
 	if ok and model then
 		Selection:Set({ model })
 		loadRig(model)
 	else
-		warn("[kinetic] spawn failed: " .. tostring(model))
 		flash("spawn failed, check output")
 	end
-end, 110)))
+end, 104)))
 
-add(Ui.button("Use Selected", "ghost", "animate the rig you have selected in the explorer or world", function()
+add(Ui.button("Use Selected", "ghost", "animate the rig you have selected", function()
 	local sel = Selection:Get()[1]
 	local model = sel and Rig.find(sel)
 	if model then
@@ -335,7 +475,7 @@ add(Ui.button("Use Selected", "ghost", "animate the rig you have selected in the
 	end
 end))
 
-add(Ui.button("Make Animatable", "ghost", "turns selected parts or a model into something you can animate (plays in game with no extra scripts)", function()
+add(Ui.button("Make Animatable", "ghost", "turns selected parts or a model into an animatable prop (plays in game natively)", function()
 	local items = {}
 	for _, s in Selection:Get() do
 		if s:IsA("BasePart") or s:IsA("Model") then
@@ -351,65 +491,60 @@ add(Ui.button("Make Animatable", "ghost", "turns selected parts or a model into 
 		loadRig(existing)
 		return
 	end
-	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: Make Animatable")
-	local model = Rig.makeAnimatable(items)
-	if rec then
-		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
-	end
-	if model then
+	local ok, model = record("Make Animatable", function()
+		return Rig.makeAnimatable(items)
+	end)
+	if ok and model then
 		Selection:Set({ model })
 		loadRig(model)
 	end
 end))
 
-local rigLabel = add(Ui.label("no rig", 12, Theme.creamDim))
-spacer(14)
+local rigLabel = add(Ui.label("no rig", 11, Theme.creamDim))
+spacer(10)
 
-local startBtn = add(Ui.button("|<", "ghost", "jump to start", function()
+add(Ui.button("|<", "ghost", "jump to start", function()
 	play(false)
 	setTime(0)
-end, 30))
-local playBtn = add(Ui.button("Play", "primary", "play / pause the animation", function()
+end, 28))
+local playBtn = add(Ui.button("Play", "primary", "play / pause", function()
 	play(not state.playing)
-end, 62))
+end, 58))
 add(Ui.button("Stop", "ghost", "stop and go back to the start", function()
 	play(false)
 	setTime(0)
-end, 50))
-local timeLabel = add(Ui.label("0.00s", 12, Theme.cream, true))
+end, 46))
+local timeLabel = add(Ui.label("0.00s", 11, Theme.cream, true))
 timeLabel.AutomaticSize = Enum.AutomaticSize.None
-timeLabel.Size = UDim2.fromOffset(52, 40)
+timeLabel.Size = UDim2.fromOffset(46, 34)
 timeLabel.TextXAlignment = Enum.TextXAlignment.Center
 
-local lengthBox = add(new("TextBox", {
-	BackgroundColor3 = Theme.panel2,
-	BackgroundTransparency = Theme.glass,
-	Size = UDim2.fromOffset(52, 24),
-	Text = "2",
-	PlaceholderText = "length",
-	TextColor3 = Theme.cream,
-	TextSize = 12,
-	FontFace = Theme.font,
-	ClearTextOnFocus = false,
-}, { Ui.corner(4), Ui.stroke(Theme.line) }))
-Ui.hint(lengthBox, "animation length in seconds")
-lengthBox.FocusLost:Connect(function()
-	local n = tonumber(lengthBox.Text)
+local lengthBox = add(Ui.textbox("length", "animation length in seconds", function(text, box)
+	local n = tonumber(text)
 	if n and n > 0 and state.rig then
 		commit("Length", function()
 			state.anim.length = math.max(n, AnimData.lastKeyTime(state.anim), 1 / state.anim.fps)
 			state.time = math.min(state.time, state.anim.length)
 		end)
 	end
-	lengthBox.Text = string.format("%g", state.anim.length)
-end)
+	box.Text = string.format("%g", state.anim.length)
+end, 44))
 
 add((Ui.dropdown({ "0.25x", "0.5x", "1x", "2x" }, "1x", "preview speed (doesn't change the export)", function(v)
 	state.speed = tonumber(v:sub(1, -2))
-end, 56)))
+end, 54)))
+spacer(6)
 
-spacer(10)
-add(Ui.button("Export", "accent", "makes a KeyframeSequence in ServerStorage and opens the upload window", function()
+-- export: body anim + data + vfx packed into ReplicatedStorage.KineticAnims
+local function encodeCamera()
+	local out = {}
+	for _, k in state.anim.tracks["@camera"] or {} do
+		table.insert(out, { t = k.t, c = { k.cf:GetComponents() }, f = k.fov or 70, s = k.style, d = k.dir })
+	end
+	return out
+end
+
+local function export()
 	if not state.rig then
 		flash("load a rig first")
 		return
@@ -418,39 +553,95 @@ add(Ui.button("Export", "accent", "makes a KeyframeSequence in ServerStorage and
 	local isR7 = state.rig:GetAttribute("KineticRig") == "R7"
 	local kfs = isR7 and Exporter.buildR6(state.anim, state.joints, state.root.Name)
 		or Exporter.build(state.anim, state.joints, state.root.Name)
-	kfs.Name = state.rig.Name .. "_Anim"
-	local rec = ChangeHistoryService:TryBeginRecording("Kinetic: Export")
-	local folder = ServerStorage:FindFirstChild("KineticExports")
-	if not folder then
-		folder = Instance.new("Folder")
-		folder.Name = "KineticExports"
-		folder.Parent = ServerStorage
+	local name = state.rig.Name .. "_Anim"
+	kfs.Name = name
+
+	local events = {}
+	local used = {}
+	for _, e in state.anim.events do
+		local copy = table.clone(e)
+		if isR7 and copy.part == "Hips" then
+			copy.part = "Torso"
+		end
+		if copy.kind == "vfx" then
+			used[copy.name] = true
+		end
+		table.insert(events, copy)
 	end
-	kfs.Parent = folder
-	if rec then
-		ChangeHistoryService:FinishRecording(rec, Enum.FinishRecordingOperation.Commit)
-	end
+
+	local pkg
+	record("Export", function()
+		local root = ReplicatedStorage:FindFirstChild("KineticAnims")
+		if not root then
+			root = Instance.new("Folder")
+			root.Name = "KineticAnims"
+			root.Parent = ReplicatedStorage
+		end
+		pkg = root:FindFirstChild(name)
+		if pkg then
+			pkg:ClearAllChildren()
+		else
+			pkg = Instance.new("Folder")
+			pkg.Name = name
+			pkg.Parent = root
+		end
+		pkg:SetAttribute("AnimationId", state.anim.animId)
+		kfs.Parent = pkg
+
+		local data = Instance.new("StringValue")
+		data.Name = "Data"
+		data.Value = HttpService:JSONEncode({ length = state.anim.length, camera = encodeCamera(), events = events })
+		data.Parent = pkg
+
+		local src = vfxFolder(false)
+		if src and next(used) then
+			local vfx = Instance.new("Folder")
+			vfx.Name = "VFX"
+			for templateName in used do
+				local t = src:FindFirstChild(templateName)
+				if t then
+					t:Clone().Parent = vfx
+				end
+			end
+			vfx.Parent = pkg
+		end
+
+		local runtime = ReplicatedStorage:FindFirstChild("KineticPlayer")
+		if not runtime or runtime:GetAttribute("KineticVersion") ~= VERSION then
+			if runtime then
+				runtime:Destroy()
+			end
+			runtime = script.KineticPlayer:Clone()
+			runtime:SetAttribute("KineticVersion", VERSION)
+			runtime.Parent = ReplicatedStorage
+		end
+	end)
+
 	Selection:Set({ kfs })
 	plugin:SaveSelectedToRoblox()
-	flash(isR7 and "exported (baked to r6 so it works on normal r6 characters)" or "exported to ServerStorage.KineticExports")
-end))
+	flash("exported to ReplicatedStorage.KineticAnims." .. name .. "  |  paste the uploaded id into Anim ID in Tools")
+end
+add(Ui.button("Export", "accent", "packs the animation + camera + effects and opens the upload window", export))
 
 updateTransport = function()
 	playBtn.Text = state.playing and "Pause" or "Play"
 	timeLabel.Text = string.format("%.2fs", state.time)
-	rigLabel.Text = state.rig and (state.rig.Name .. "  [" .. tostring(state.rig:GetAttribute("KineticRig") or "Rig") .. "]") or "no rig"
+	rigLabel.Text = state.rig and (state.rig.Name .. " [" .. tostring(state.rig:GetAttribute("KineticRig") or "Rig") .. "]") or "no rig"
 	if not lengthBox:IsFocused() then
 		lengthBox.Text = string.format("%g", state.anim.length)
 	end
 end
 
--- inspector
-local jointSec = Ui.section("Joint", inspector, 1)
-local jointName = Ui.label("nothing selected", 13, Theme.cream, true)
-jointName.Size = UDim2.new(1, 0, 0, 16)
-jointName.AutomaticSize = Enum.AutomaticSize.None
-jointName.Parent = jointSec
-local keyRow = Ui.row(jointSec, 1)
+-- tools panel
+local function infoLabel(parent, text, order2)
+	local l = Ui.label(text, 11, Theme.creamDim)
+	l.Size = UDim2.new(1, 0, 0, 14)
+	l.AutomaticSize = Enum.AutomaticSize.None
+	l.TextTruncate = Enum.TextTruncate.AtEnd
+	l.LayoutOrder = order2 or 0
+	l.Parent = parent
+	return l
+end
 
 local function needJoint()
 	local j = state.jointByName[state.selJoint]
@@ -460,51 +651,50 @@ local function needJoint()
 	return j
 end
 
+-- joint
+local jointSec = Ui.section("Keys", inspector, 1)
+local jointName = infoLabel(jointSec, "nothing selected")
+jointName.TextColor3 = Theme.cream
+jointName.FontFace = Theme.fontBold
+local keyRow = Ui.row(jointSec, 1)
 Ui.button("Key Joint", "primary", "save the selected joint's pose at the playhead", function()
-	local j = needJoint()
-	if j then
-		autoKey()
+	if needJoint() then
+		keyJoints("Key Joint", { state.selJoint })
 	end
 end).Parent = keyRow
 Ui.button("Key All", "ghost", "save every joint's pose at the playhead", function()
-	if not state.rig then
-		return
+	local names = {}
+	for _, j in state.joints do
+		table.insert(names, j.name)
 	end
-	commit("Key All", function()
-		for _, j in state.joints do
-			AnimData.setKey(state.anim, j.name, state.time, j.motor.Transform, state.defStyle, state.defDir)
-		end
-	end)
+	keyJoints("Key All", names)
 end).Parent = keyRow
-Ui.button("Delete Key", "ghost", "delete the selected key (or right click a key)", function()
-	if state.selKey and state.selJoint then
-		local joint, key = state.selJoint, state.selKey
+Ui.button("Delete Key", "ghost", "delete the selected key (or right click it)", function()
+	if state.selKey and state.selLane then
+		local lane, key = state.selLane, state.selKey
 		commit("Delete Key", function()
-			AnimData.removeKey(state.anim, joint, key)
+			AnimData.removeKey(state.anim, lane, key)
 			state.selKey = nil
 		end)
 	else
 		flash("select a key first")
 	end
 end).Parent = keyRow
-Ui.button("Reset Joint", "ghost", "put the selected joint back to its rest pose and key it", function()
+Ui.button("Reset Joint", "ghost", "put the selected joint back to rest and key it", function()
 	local j = needJoint()
 	if j then
 		j.motor.Transform = CFrame.identity
-		autoKey()
+		keyJoints("Reset Joint", { j.name })
 	end
 end).Parent = keyRow
 
+-- easing
 local easeSec = Ui.section("Easing", inspector, 2)
-local easeInfo = Ui.label("default for new keys", 11, Theme.creamDim)
-easeInfo.Size = UDim2.new(1, 0, 0, 14)
-easeInfo.AutomaticSize = Enum.AutomaticSize.None
-easeInfo.Parent = easeSec
+local easeInfo = infoLabel(easeSec, "default for new keys")
 local easeRow = Ui.row(easeSec, 1)
-
 local function setEase(field, v)
-	if state.selKey then
-		local key = state.selKey
+	local key = state.selKey
+	if key and state.selLane ~= "@events" then
 		commit("Easing", function()
 			key[field] = v
 		end)
@@ -519,14 +709,56 @@ local styleDrop, setStyleText = Ui.dropdown(Easing.styles, state.defStyle, "how 
 	setEase("style", v)
 end)
 styleDrop.Parent = easeRow
-local dirDrop, setDirText = Ui.dropdown(Easing.directions, state.defDir, "which end of the motion the easing applies to", function(v)
+local dirDrop, setDirText = Ui.dropdown(Easing.directions, state.defDir, "which end of the motion the easing hits", function(v)
 	setEase("dir", v)
 end)
 dirDrop.Parent = easeRow
 
-local poseSec = Ui.section("Pose", inspector, 3)
+-- posing
+local poseSec = Ui.section("Posing", inspector, 3)
 local poseRow = Ui.row(poseSec, 1)
-Ui.button("Copy Pose", "ghost", "copy the whole rig's pose at the playhead", function()
+local rotBtn, moveBtn, ikBtn
+local function setMode(mode)
+	gizmo:setMode(mode)
+	Ui.setActive(rotBtn, mode == "Rotate")
+	Ui.setActive(moveBtn, mode == "Move")
+end
+rotBtn = Ui.button("Rotate", "ghost", "rotate rings on the selected part", function()
+	setMode("Rotate")
+end)
+moveBtn = Ui.button("Move", "ghost", "move arrows on the selected part (with IK on, drags the whole limb)", function()
+	setMode("Move")
+end)
+ikBtn = Ui.button("IK", "ghost", "IK: drag a hand/foot with Move and the arm/leg follows", function()
+	state.ikOn = not state.ikOn
+	Ui.setActive(ikBtn, state.ikOn)
+	if state.ikOn then
+		setMode("Move")
+	end
+	flash(state.ikOn and "IK on: select a hand / foot / arm / leg and drag the arrows" or "IK off")
+end)
+rotBtn.Parent = poseRow
+moveBtn.Parent = poseRow
+ikBtn.Parent = poseRow
+Ui.dropdown({ "Snap Off", "5", "15", "45" }, "Snap Off", "rotation snap in degrees", function(v)
+	gizmo.snap = tonumber(v) or 0
+end).Parent = poseRow
+Ui.setActive(rotBtn, true)
+
+local mirrorRow = Ui.row(poseSec, 2)
+local function doMirror(mode, label)
+	if not state.rig then
+		return
+	end
+	local result = Pose.mirror(state, mode)
+	commit(label, function()
+		for name, cf in result do
+			state.jointByName[name].motor.Transform = cf
+			AnimData.setKey(state.anim, name, state.time, cf, state.defStyle, state.defDir)
+		end
+	end)
+end
+Ui.button("Copy Pose", "ghost", "copy the whole pose at the playhead", function()
 	if not state.rig then
 		return
 	end
@@ -535,7 +767,7 @@ Ui.button("Copy Pose", "ghost", "copy the whole rig's pose at the playhead", fun
 		state.clipboard[j.name] = j.motor.Transform
 	end
 	flash("pose copied")
-end).Parent = poseRow
+end).Parent = mirrorRow
 Ui.button("Paste Pose", "ghost", "paste the copied pose as keys at the playhead", function()
 	if not (state.rig and state.clipboard) then
 		flash("copy a pose first")
@@ -548,30 +780,242 @@ Ui.button("Paste Pose", "ghost", "paste the copied pose as keys at the playhead"
 			end
 		end
 	end)
-end).Parent = poseRow
+end).Parent = mirrorRow
+Ui.button("Mirror Flip", "ghost", "flip the whole pose left <-> right", function()
+	doMirror("Flip", "Mirror Flip")
+end).Parent = mirrorRow
+Ui.button("Left > Right", "ghost", "copy the left side onto the right side", function()
+	doMirror("LtoR", "Mirror L>R")
+end).Parent = mirrorRow
+Ui.button("Right > Left", "ghost", "copy the right side onto the left side", function()
+	doMirror("RtoL", "Mirror R>L")
+end).Parent = mirrorRow
 
-local toolSec = Ui.section("Tools", inspector, 4)
-local toolRow = Ui.row(toolSec, 1)
-local rotBtn, moveBtn
-rotBtn = Ui.button("Rotate", "ghost", "rotate rings on the selected part", function()
-	gizmo:setMode("Rotate")
-	Ui.setActive(rotBtn, true)
-	Ui.setActive(moveBtn, false)
+-- onion skin
+local onionSec = Ui.section("Onion Skin", inspector, 4)
+local onionRow = Ui.row(onionSec, 1)
+local onionBtn
+local function rebuildOnion()
+	onion:build(state)
+	if state.rig then
+		onion:update(state)
+	end
+end
+onionBtn = Ui.button("Onion Skin", "ghost", "show ghost poses before and after the playhead", function()
+	onion.enabled = not onion.enabled
+	Ui.setActive(onionBtn, onion.enabled)
+	rebuildOnion()
 end)
-moveBtn = Ui.button("Move", "ghost", "move arrows on the selected part", function()
-	gizmo:setMode("Move")
-	Ui.setActive(rotBtn, false)
-	Ui.setActive(moveBtn, true)
-end)
-rotBtn.Parent = toolRow
-moveBtn.Parent = toolRow
-Ui.setActive(rotBtn, true)
-local snapDrop = Ui.dropdown({ "Snap Off", "5", "15", "45" }, "Snap Off", "rotation snap in degrees", function(v)
-	gizmo.snap = tonumber(v) or 0
-end)
-snapDrop.Parent = toolRow
+onionBtn.Parent = onionRow
+Ui.dropdown({ "Keys", "0.05", "0.1", "0.2", "0.5" }, "Keys", "ghosts at keyframes, or every X seconds", function(v)
+	onion.step = v
+	rebuildOnion()
+end).Parent = onionRow
+Ui.dropdown({ "Before 0", "Before 1", "Before 2", "Before 3" }, "Before 2", "how many ghosts before the playhead", function(v)
+	onion.before = tonumber(v:match("%d"))
+	rebuildOnion()
+end).Parent = onionRow
+Ui.dropdown({ "After 0", "After 1", "After 2", "After 3" }, "After 2", "how many ghosts after the playhead", function(v)
+	onion.after = tonumber(v:match("%d"))
+	rebuildOnion()
+end).Parent = onionRow
 
-local animSec = Ui.section("Animation", inspector, 5)
+local customBox
+local function pickColor(v)
+	if v == "Custom" then
+		local r, g, b = (customBox.Text or ""):match("(%d+)%s*,%s*(%d+)%s*,%s*(%d+)")
+		if not r then
+			flash("type a colour like 255,80,80 in the box first")
+			return nil
+		end
+		return Color3.fromRGB(math.min(tonumber(r), 255), math.min(tonumber(g), 255), math.min(tonumber(b), 255))
+	end
+	return Onion.palette[v]
+end
+local colorOptions = table.clone(Onion.paletteNames)
+table.insert(colorOptions, "Custom")
+Ui.dropdown(colorOptions, "Crimson", "colour of the ghosts before the playhead", function(v)
+	local c = pickColor(v)
+	if c then
+		onion.beforeColor = c
+		rebuildOnion()
+	end
+end).Parent = onionRow
+Ui.dropdown(colorOptions, "Blue", "colour of the ghosts after the playhead", function(v)
+	local c = pickColor(v)
+	if c then
+		onion.afterColor = c
+		rebuildOnion()
+	end
+end).Parent = onionRow
+customBox = Ui.textbox("r,g,b", "custom colour for the Custom option, like 255,80,80")
+customBox.Parent = onionRow
+Ui.dropdown({ "Light", "Medium", "Strong" }, "Medium", "how visible the ghosts are", function(v)
+	onion.opacity = v == "Light" and 0.85 or v == "Medium" and 0.75 or 0.55
+	rebuildOnion()
+end).Parent = onionRow
+
+-- camera
+local camSec = Ui.section("Camera", inspector, 5)
+infoLabel(camSec, "line up the viewport, then Key Camera", 0)
+local camRow = Ui.row(camSec, 1)
+local camViewBtn
+Ui.button("Key Camera", "primary", "saves the current viewport camera (and FOV) at the playhead", function()
+	if not state.rig then
+		flash("load a rig first")
+		return
+	end
+	local cam = workspace.CurrentCamera
+	commit("Key Camera", function()
+		local k = AnimData.setKey(state.anim, "@camera", state.time, state.root.CFrame:ToObjectSpace(cam.CFrame), state.defStyle, state.defDir)
+		k.fov = cam.FieldOfView
+		state.selKey, state.selLane = k, "@camera"
+	end)
+end).Parent = camRow
+camViewBtn = Ui.button("Camera View", "ghost", "look through the animated camera while scrubbing / playing", function()
+	state.camView = not state.camView
+	Ui.setActive(camViewBtn, state.camView)
+	local cam = workspace.CurrentCamera
+	if state.camView then
+		state.savedCam = { cf = cam.CFrame, fov = cam.FieldOfView }
+		applyCamera()
+	elseif state.savedCam then
+		cam.CFrame = state.savedCam.cf
+		cam.FieldOfView = state.savedCam.fov
+	end
+end)
+camViewBtn.Parent = camRow
+
+-- vfx
+local vfxSec = Ui.section("VFX", inspector, 6)
+infoLabel(vfxSec, "attaches to the selected joint (or root)", 0)
+local vfxRow = Ui.row(vfxSec, 1)
+Ui.dropdown(Effects.presetNames, state.vfxPreset, "built in effect to add", function(v)
+	state.vfxPreset = v
+end).Parent = vfxRow
+Ui.dropdown({ "0.2s", "0.5s", "1s", "2s", "4s" }, "0.5s", "how long looping effects stay on", function(v)
+	state.vfxDur = tonumber(v:sub(1, -2))
+end).Parent = vfxRow
+
+local function addVfxEvent(templateName)
+	commit("Add VFX", function()
+		local e = AnimData.addEvent(state.anim, {
+			t = state.time,
+			kind = "vfx",
+			name = templateName,
+			part = state.selJoint or state.root.Name,
+			dur = state.vfxDur,
+		})
+		state.selKey, state.selLane = e, "@events"
+		previewEvent(e)
+	end)
+end
+
+Ui.button("Add VFX", "primary", "adds the effect at the playhead", function()
+	if not state.rig then
+		flash("load a rig first")
+		return
+	end
+	local folder = vfxFolder(true)
+	if not folder:FindFirstChild(state.vfxPreset) then
+		local ok = record("VFX Template", function()
+			Effects.buildPreset(state.vfxPreset).Parent = folder
+		end)
+		if not ok then
+			return
+		end
+	end
+	addVfxEvent(state.vfxPreset)
+end).Parent = vfxRow
+Ui.button("Preview", "ghost", "replays the selected effect / sound", function()
+	if state.selKey and state.selLane == "@events" then
+		previewEvent(state.selKey)
+	else
+		flash("select a VFX / SFX key first")
+	end
+end).Parent = vfxRow
+Ui.textbox("store id", "paste a free Creator Store VFX model id, then press enter", function(text, box)
+	local id = text:match("%d+")
+	if not id or text == "" or not state.rig then
+		return
+	end
+	local att, err = Effects.fromStore(id)
+	if not att then
+		flash(err)
+		return
+	end
+	local folder = vfxFolder(true)
+	local existing = folder:FindFirstChild(att.Name)
+	record("Store VFX", function()
+		if existing then
+			existing:Destroy()
+		end
+		att.Parent = folder
+	end)
+	box.Text = ""
+	addVfxEvent(att.Name)
+end).Parent = vfxRow
+Ui.textbox("texture id", "retexture the selected effect (use your uploaded Kenney CC0 textures)", function(text, box)
+	local id = text:match("%d+")
+	local e = state.selKey
+	if not (id and e and state.selLane == "@events" and e.kind == "vfx") then
+		if text ~= "" then
+			flash("select a VFX key first")
+		end
+		return
+	end
+	local template = vfxFolder(false) and vfxFolder(false):FindFirstChild(e.name)
+	if template then
+		record("Retexture", function()
+			for _, pe in template:GetDescendants() do
+				if pe:IsA("ParticleEmitter") then
+					pe.Texture = "rbxassetid://" .. id
+				end
+			end
+		end)
+		box.Text = ""
+		previewEvent(e)
+	end
+end).Parent = vfxRow
+
+-- sfx
+local sfxSec = Ui.section("SFX", inspector, 7)
+local sfxRow = Ui.row(sfxSec, 1)
+Ui.dropdown(Effects.soundNames, state.sfxName, "built in sound to add", function(v)
+	state.sfxName = v
+	Effects.playSound(Effects.soundId(v), state.sfxVol)
+end).Parent = sfxRow
+Ui.dropdown({ "Vol 0.25", "Vol 0.5", "Vol 1", "Vol 2" }, "Vol 0.5", "sound volume", function(v)
+	state.sfxVol = tonumber(v:match("[%d%.]+"))
+end).Parent = sfxRow
+Ui.textbox("sound id", "optional: any audio id (must be public / roblox licensed to play in game)", function(text)
+	state.sfxCustom = text:match("%d+") or ""
+	if state.sfxCustom ~= "" then
+		Effects.playSound("rbxassetid://" .. state.sfxCustom, state.sfxVol)
+	end
+end).Parent = sfxRow
+Ui.button("Add SFX", "primary", "adds the sound at the playhead (custom id wins if set)", function()
+	if not state.rig then
+		flash("load a rig first")
+		return
+	end
+	local custom = state.sfxCustom ~= ""
+	commit("Add SFX", function()
+		local e = AnimData.addEvent(state.anim, {
+			t = state.time,
+			kind = "sfx",
+			name = custom and ("Sound " .. state.sfxCustom) or state.sfxName,
+			id = custom and ("rbxassetid://" .. state.sfxCustom) or Effects.soundId(state.sfxName),
+			vol = state.sfxVol,
+			part = state.selJoint or state.root.Name,
+		})
+		state.selKey, state.selLane = e, "@events"
+		previewEvent(e)
+	end)
+end).Parent = sfxRow
+
+-- animation settings
+local animSec = Ui.section("Animation", inspector, 8)
 local animRow = Ui.row(animSec, 1)
 local loopBtn
 loopBtn = Ui.button("Loop", "ghost", "does the exported animation loop", function()
@@ -586,15 +1030,44 @@ local prioDrop, setPrioText = Ui.dropdown({ "Core", "Idle", "Movement", "Action"
 	end)
 end)
 prioDrop.Parent = animRow
+local idBox = Ui.textbox("anim id", "paste the uploaded animation id here so KineticPlayer can play it", function(text)
+	if not state.rig then
+		return
+	end
+	local id = text:match("%d+") or ""
+	commit("Anim ID", function()
+		state.anim.animId = id
+		local pkgs = ReplicatedStorage:FindFirstChild("KineticAnims")
+		local pkg = pkgs and pkgs:FindFirstChild(state.rig.Name .. "_Anim")
+		if pkg then
+			pkg:SetAttribute("AnimationId", id)
+		end
+	end)
+	if id ~= "" then
+		flash("anim id saved")
+	end
+end)
+idBox.Parent = animRow
 
 refreshInspector = function()
 	jointName.Text = state.selJoint or "nothing selected"
 	local key = state.selKey
-	easeInfo.Text = key and string.format("key at %.2fs", key.t) or "default for new keys"
-	setStyleText(key and key.style or state.defStyle)
-	setDirText(key and key.dir or state.defDir)
+	local isEvent = state.selLane == "@events"
+	if key and isEvent then
+		easeInfo.Text = string.format("%s at %.2fs", tostring(key.name), key.t)
+	elseif key then
+		easeInfo.Text = string.format("%s key at %.2fs", state.selLane == "@camera" and "camera" or "joint", key.t)
+	else
+		easeInfo.Text = "default for new keys"
+	end
+	local useKey = key and not isEvent
+	setStyleText(useKey and key.style or state.defStyle)
+	setDirText(useKey and key.dir or state.defDir)
 	Ui.setActive(loopBtn, state.anim.loop)
 	setPrioText(state.anim.priority)
+	if not idBox:IsFocused() then
+		idBox.Text = state.anim.animId or ""
+	end
 end
 
 -- timeline
@@ -607,31 +1080,34 @@ timeline = Timeline.new(timelineHolder, {
 		setTime(t)
 	end,
 	selectJoint = selectJoint,
-	selectKey = function(joint, key)
-		state.selJoint = joint
+	selectKey = function(lane, key)
+		state.selLane = lane
 		state.selKey = key
-		gizmo:set(state.jointByName[joint])
+		if state.jointByName[lane] then
+			state.selJoint = lane
+			gizmo:set(state.jointByName[lane])
+		end
 		play(false)
 		setTime(key.t)
 		timeline:rebuild()
 		refreshInspector()
 	end,
-	moveKey = function(joint, key, t, final)
+	moveKey = function(lane, key, t, final)
 		if final then
 			commit("Move Key", function()
-				AnimData.settle(state.anim, joint, key)
+				AnimData.settle(state.anim, lane, key)
 			end)
 			setTime(key.t)
 		else
 			key.t = t
-			AnimData.sort(state.anim.tracks[joint])
+			AnimData.sort(AnimData.list(state.anim, lane))
 			timeline:rebuild()
 			applyPose()
 		end
 	end,
-	deleteKey = function(joint, key)
+	deleteKey = function(lane, key)
 		commit("Delete Key", function()
-			AnimData.removeKey(state.anim, joint, key)
+			AnimData.removeKey(state.anim, lane, key)
 			if state.selKey == key then
 				state.selKey = nil
 			end
@@ -654,26 +1130,45 @@ ChangeHistoryService.OnUndo:Connect(reload)
 ChangeHistoryService.OnRedo:Connect(reload)
 
 -- open / close
-openButton.Click:Connect(function()
-	widget.Enabled = not widget.Enabled
+animButton.Click:Connect(function()
+	animWidget.Enabled = not animWidget.Enabled
+	if animWidget.Enabled then
+		toolsWidget.Enabled = true
+	end
 end)
-widget:GetPropertyChangedSignal("Enabled"):Connect(function()
-	openButton:SetActive(widget.Enabled)
-	if not widget.Enabled then
+toolsButton.Click:Connect(function()
+	toolsWidget.Enabled = not toolsWidget.Enabled
+end)
+toolsWidget:GetPropertyChangedSignal("Enabled"):Connect(function()
+	toolsButton:SetActive(toolsWidget.Enabled)
+end)
+animWidget:GetPropertyChangedSignal("Enabled"):Connect(function()
+	animButton:SetActive(animWidget.Enabled)
+	if not animWidget.Enabled then
 		play(false)
 		resetRig()
 		gizmo:set(nil)
+		onion:clear()
+		if state.camView and state.savedCam then
+			workspace.CurrentCamera.CFrame = state.savedCam.cf
+			workspace.CurrentCamera.FieldOfView = state.savedCam.fov
+		end
+		state.camView = false
+		Ui.setActive(camViewBtn, false)
 		plugin:Deactivate()
 	elseif state.rig then
+		onion:build(state)
 		selectJoint(state.selJoint)
 		applyPose()
 	end
 end)
-openButton:SetActive(widget.Enabled)
+animButton:SetActive(animWidget.Enabled)
+toolsButton:SetActive(toolsWidget.Enabled)
 
 plugin.Unloading:Connect(function()
 	stopLoop()
 	resetRig()
+	onion:clear()
 	gizmo:destroy()
 end)
 

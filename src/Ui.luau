@@ -153,9 +153,15 @@ function Ui.closeMenu()
 	end
 end
 
+-- each widget has its own overlay so menus open in the right window
+function Ui.overlayFor(gui)
+	local w = gui:FindFirstAncestorWhichIsA("PluginGui")
+	return w and w:FindFirstChild("Overlay", true) or Ui.overlay
+end
+
 function Ui.openMenu(anchor, options, onPick)
 	Ui.closeMenu()
-	local ov = Ui.overlay
+	local ov = Ui.overlayFor(anchor)
 	local rowH = 22
 	local h = math.min(#options * rowH, 220)
 	local w = math.max(anchor.AbsoluteSize.X, 130)
@@ -268,6 +274,31 @@ function Ui.row(parent, order)
 			SortOrder = Enum.SortOrder.LayoutOrder,
 		}),
 	})
+end
+
+function Ui.textbox(placeholder, hint, onCommit, width)
+	local box = new("TextBox", {
+		BackgroundColor3 = Theme.panel2,
+		BackgroundTransparency = Theme.glass,
+		Size = UDim2.new(0, width or 60, 0, 24),
+		Text = "",
+		PlaceholderText = placeholder,
+		PlaceholderColor3 = Theme.creamDim,
+		TextColor3 = Theme.cream,
+		TextSize = 12,
+		FontFace = Theme.font,
+		ClearTextOnFocus = false,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, { Ui.corner(4), Ui.stroke(Theme.line), Ui.padding(6, 0) })
+	if hint then
+		Ui.hint(box, hint)
+	end
+	if onCommit then
+		box.FocusLost:Connect(function()
+			onCommit(box.Text, box)
+		end)
+	end
+	return box
 end
 
 -- full screen catcher so drags keep tracking anywhere in the widget

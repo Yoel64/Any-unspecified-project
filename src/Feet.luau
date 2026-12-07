@@ -160,6 +160,18 @@ local function solveLeg(state, def, pose, target)
 		local cur = world[leg.name] * tipLocal
 		local want = target * tipLocal
 		local newWorld = rotateAbout(world[leg.name], pivot, fromTo(cur - pivot, want - pivot))
+		-- twist the leg round its length so the foot keeps facing where it was planted
+		local axis = want - pivot
+		if axis.Magnitude > 1e-4 then
+			axis = axis.Unit
+			local have = newWorld.LookVector - axis * newWorld.LookVector:Dot(axis)
+			local need = target.LookVector - axis * target.LookVector:Dot(axis)
+			if have.Magnitude > 1e-3 and need.Magnitude > 1e-3 then
+				have, need = have.Unit, need.Unit
+				local angle = math.atan2(axis:Dot(have:Cross(need)), have:Dot(need))
+				newWorld = rotateAbout(newWorld, pivot, CFrame.fromAxisAngle(axis, angle))
+			end
+		end
 		pose[leg.name] = (parentWorld * leg.c0):Inverse() * newWorld * leg.c1
 		return
 	end

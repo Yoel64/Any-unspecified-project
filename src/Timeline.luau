@@ -18,7 +18,6 @@ local eventColors = {
 	shake = Color3.fromRGB(230, 140, 50),
 	plant = Color3.fromRGB(70, 180, 190),
 }
-local eventIcons = { vfx = "✦", sfx = "♪", attach = "⚓", marker = "⚑", shake = "≋", plant = "▼" }
 
 -- ctx: getState, scrub(t), selectJoint(name), selectKey(lane, key), moveKey(lane, key, t, final), deleteKey(lane, key), onZoom(z)
 function Timeline.new(parent, ctx)
@@ -302,7 +301,7 @@ function Timeline:eventPill(lane, e, length, st)
 		Position = UDim2.new(self:xOf(e.t, length), 0, 0, 1),
 		Size = UDim2.fromOffset(0, ROW_H - 2),
 		AutomaticSize = Enum.AutomaticSize.X,
-		Text = (eventIcons[e.kind] or "•") .. " " .. tostring(e.name),
+		Text = tostring(e.name),
 		TextColor3 = Color3.new(1, 1, 1),
 		TextSize = 12,
 		FontFace = Theme.fontBold,
@@ -416,10 +415,21 @@ function Timeline:rebuild()
 		})
 		new("TextLabel", {
 			BackgroundTransparency = 1,
-			Size = UDim2.new(0, NAME_W - 10, 1, 0),
-			Position = UDim2.fromOffset(10, 0),
-			RichText = true,
-			Text = string.format('<font color="#B0243A">%s</font>  %s', closed and "▸" or "▾", group.name),
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(0, 14, 0.5, 0),
+			Size = UDim2.fromOffset(10, 10),
+			Rotation = closed and 0 or 90,
+			Text = "▶",
+			TextColor3 = Theme.crimson2,
+			TextSize = 8,
+			FontFace = Theme.fontBold,
+			Parent = gRow,
+		})
+		new("TextLabel", {
+			BackgroundTransparency = 1,
+			Size = UDim2.new(0, NAME_W - 26, 1, 0),
+			Position = UDim2.fromOffset(24, 0),
+			Text = group.name,
 			TextColor3 = Theme.creamMute,
 			TextSize = 12,
 			FontFace = Theme.fontBold,

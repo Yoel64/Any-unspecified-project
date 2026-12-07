@@ -15,7 +15,7 @@ end
 
 local function transformOf(state)
 	return function(name)
-		return state.jointByName[name].motor.Transform
+		return state.jointByName[name].pose
 	end
 end
 
@@ -40,7 +40,7 @@ function Pose.mirror(state, mode)
 			out[j.name] = (parentWorld * j.c0):Inverse() * target * j.c1
 			solved[j.name] = target
 		elseif parentWorld then
-			solved[j.name] = parentWorld * j.c0 * j.motor.Transform * j.c1:Inverse()
+			solved[j.name] = parentWorld * j.c0 * j.pose * j.c1:Inverse()
 		end
 	end
 	return out
@@ -83,14 +83,14 @@ function Pose.ikSolve(state, chain, targetWorld)
 			local parentWorld = world[j.parent]
 			if parentWorld then
 				local tip = (world[chain[1].name] * CFrame.new(off)).Position
-				local frame = parentWorld * j.c0 * j.motor.Transform
+				local frame = parentWorld * j.c0 * j.pose
 				local a, b = tip - frame.Position, target - frame.Position
 				if a.Magnitude > 1e-4 and b.Magnitude > 1e-4 then
 					local axis = a:Cross(b)
 					if axis.Magnitude > 1e-6 then
 						local angle = math.acos(math.clamp(a.Unit:Dot(b.Unit), -1, 1))
 						angle = math.min(angle, math.rad(25))
-						j.motor.Transform *= CFrame.fromAxisAngle(frame:VectorToObjectSpace(axis.Unit), angle)
+						j.pose *= CFrame.fromAxisAngle(frame:VectorToObjectSpace(axis.Unit), angle)
 					end
 				end
 			end

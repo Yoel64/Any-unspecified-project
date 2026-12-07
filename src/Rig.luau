@@ -3,6 +3,9 @@ local StudioService = game:GetService("StudioService")
 
 local Rig = {}
 
+local GRID = "rbxassetid://12796647774"
+local RIG_COLOR = Color3.fromRGB(116, 116, 122) -- rig colour here
+
 Rig.spawnKinds = { "R6", "R15", "R7", "My Avatar (R6)", "My Avatar (R15)" }
 
 function Rig.isRig(model)
@@ -62,11 +65,14 @@ function Rig.getJoints(model)
 		for _, m in children[part] or {} do
 			if not seen[m.Part1] then
 				seen[m.Part1] = true
+				-- rest c0, the live one holds the pose while editing
+				local base = m:GetAttribute("KineticC0")
 				table.insert(list, {
 					name = m.Part1.Name,
 					parent = part.Name,
 					motor = m,
-					c0 = m.C0,
+					c0 = typeof(base) == "CFrame" and base or m.C0,
+					pose = CFrame.identity,
 					c1 = m.C1,
 					part1 = m.Part1,
 				})
@@ -89,15 +95,62 @@ function Rig.solveWorld(joints, rootName, getTransform)
 	return world
 end
 
+-- lands on whatever the camera is aiming at, upright, feet on the surface
 local function placeInView(model)
 	local cam = workspace.CurrentCamera
-	local look = cam.CFrame.LookVector * Vector3.new(1, 0, 1)
-	look = look.Magnitude > 0.01 and look.Unit or Vector3.new(0, 0, -1)
-	local pos = cam.CFrame.Position + look * 12
-	local hit = workspace:Raycast(pos + Vector3.new(0, 50, 0), Vector3.new(0, -500, 0))
-	local _, size = model:GetBoundingBox()
-	local y = hit and hit.Position.Y + size.Y / 2 or pos.Y
-	model:PivotTo(CFrame.lookAt(Vector3.new(pos.X, y, pos.Z), Vector3.new(cam.CFrame.Position.X, y, cam.CFrame.Position.Z)))
+	local camCF = cam.CFrame
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { cam }
+
+	local spot
+	local hit = workspace:Raycast(camCF.Position, camCF.LookVector * 120, params)
+	if hit and hit.Normal.Y > 0.5 then
+		spot = hit.Position
+	else
+		local flat = camCF.LookVector * Vector3.new(1, 0, 1)
+		flat = flat.Magnitude > 0.01 and flat.Unit or Vector3.new(0, 0, -1)
+		local ahead = camCF.Position + flat * 12
+		local down = workspace:Raycast(ahead + Vector3.new(0, 20, 0), Vector3.new(0, -500, 0), params)
+		spot = down and down.Position or ahead
+	end
+
+	model:PivotTo(CFrame.new(spot))
+	local box, size = model:GetBoundingBox()
+	local bottom = box.Position.Y - size.Y / 2
+	model:PivotTo(model:GetPivot() + Vector3.new(0, spot.Y - bottom, 0))
+end
+
+-- baseplate look: grey parts with the grid on every face
+local function gridSkin(model)
+	local bodyColors = model:FindFirstChildOfClass("BodyColors")
+	if bodyColors then
+		bodyColors:Destroy()
+	end
+	local faces = Enum.NormalId:GetEnumItems()
+	for _, part in model:GetDescendants() do
+		if not part:IsA("BasePart") or part.Transparency >= 1 then
+			continue
+		end
+		part.Color = RIG_COLOR
+		part.Material = Enum.Material.SmoothPlastic
+		local mesh = part:FindFirstChildOfClass("SpecialMesh")
+		if part:IsA("MeshPart") then
+			part.TextureID = GRID
+		elseif mesh then
+			mesh.TextureId = GRID
+		else
+			for _, face in faces do
+				local tex = Instance.new("Texture")
+				tex.Name = "KineticGrid"
+				tex.Texture = GRID
+				tex.Face = face
+				tex.StudsPerTileU = 1
+				tex.StudsPerTileV = 1
+				tex.Parent = part
+			end
+		end
+	end
 end
 
 -- split r6 torso from the legs with an invisible hips part
@@ -160,6 +213,9 @@ function Rig.spawn(kind)
 	end
 	if kind == "R7" then
 		toR7(model)
+	end
+	if not kind:find("Avatar") then
+		gridSkin(model)
 	end
 	model:SetAttribute("KineticRig", model:GetAttribute("KineticRig") or (rigType == Enum.HumanoidRigType.R15 and "R15" or "R6"))
 	placeInView(model)

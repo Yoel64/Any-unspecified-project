@@ -424,11 +424,36 @@ function Ui.openMenu(anchor, options, onPick)
 	openMenu = blocker
 end
 
+-- little down arrow on the right of a button, the font has no proper one
+function Ui.chevron(parent)
+	-- sits in the right padding so text never runs under it
+	local pad = parent:FindFirstChildOfClass("UIPadding")
+	if pad then
+		pad.PaddingRight = UDim.new(0, 20)
+	end
+	return new("TextLabel", {
+		Name = "Chevron",
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, pad and 14 or -4, 0.5, 0),
+		Size = UDim2.fromOffset(10, 10),
+		Rotation = 90,
+		Text = "▶",
+		TextColor3 = Theme.creamMute,
+		TextSize = 7,
+		FontFace = Theme.fontBold,
+		ZIndex = parent.ZIndex + 1,
+		Parent = parent,
+	})
+end
+
 function Ui.dropdown(options, current, hint, onPick, width)
-	local btn = Ui.button(current .. "  ▾", "ghost", hint, nil, width)
+	local btn = Ui.button(current, "ghost", hint, nil, width)
 	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.TextTruncate = Enum.TextTruncate.AtEnd
+	Ui.chevron(btn)
 	local function set(v)
-		btn.Text = v .. "  ▾"
+		btn.Text = v
 	end
 	btn.Activated:Connect(function()
 		local opts = type(options) == "function" and options() or options
@@ -476,9 +501,9 @@ function Ui.section(title, parent, order, startOpen)
 	local chev = new("TextLabel", {
 		BackgroundTransparency = 1,
 		Size = UDim2.new(0, 12, 1, 0),
-		Text = "▸",
+		Text = "▶",
 		TextColor3 = Theme.crimson2,
-		TextSize = 11,
+		TextSize = 8,
 		FontFace = Theme.fontBold,
 		Parent = head,
 	})
@@ -516,7 +541,7 @@ function Ui.section(title, parent, order, startOpen)
 
 	local function show()
 		body.Visible = open
-		chev.Text = open and "▾" or "▸"
+		chev.Rotation = open and 90 or 0
 		stroke.Color = open and Theme.crimson2 or Theme.cream
 		stroke.Transparency = open and 0.6 or 0.9
 		outer.BackgroundTransparency = open and 0.62 or 0.55

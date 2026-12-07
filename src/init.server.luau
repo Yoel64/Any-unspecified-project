@@ -104,7 +104,7 @@ local state = {
 local gizmo = Gizmo.new()
 gizmo.frames = function(j)
 	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
-		return state.jointByName[n].motor.Transform
+		return state.jointByName[n].pose
 	end)
 	local rootCF = state.root.CFrame
 	return rootCF * world[j.parent] * j.c0, rootCF * world[j.name]
@@ -430,10 +430,26 @@ local function drawPlates(pose)
 	end
 end
 
+-- studio doesnt render Transform in edit mode, so the pose gets baked into C0
+local function syncMotors()
+	for _, j in state.joints do
+		local m = j.motor
+		if m.Parent then
+			local want = j.c0 * j.pose
+			if m.C0 ~= want then
+				if m:GetAttribute("KineticC0") ~= j.c0 then
+					m:SetAttribute("KineticC0", j.c0)
+				end
+				m.C0 = want
+			end
+		end
+	end
+end
+
 local function motorPose()
 	local pose = {}
 	for _, j in state.joints do
-		pose[j.name] = j.motor.Transform
+		pose[j.name] = j.pose
 	end
 	return pose
 end
@@ -444,8 +460,9 @@ local function applyPose()
 	end
 	local pose = Props.poseAt(state, state.time)
 	for _, j in state.joints do
-		j.motor.Transform = pose[j.name]
+		j.pose = pose[j.name]
 	end
+	syncMotors()
 	Props.applyLook(state, state.time)
 	applyCamera()
 	onion:update(state)
@@ -502,10 +519,15 @@ local function record(label, fn)
 	return ok, a, b
 end
 
+-- puts the rig back to its rest pose
 local function resetRig()
 	for _, j in state.joints do
-		if j.motor.Parent then
-			j.motor.Transform = CFrame.identity
+		j.pose = CFrame.identity
+		local m = j.motor
+		if m.Parent then
+			m.C0 = j.c0
+			m.Transform = CFrame.identity
+			m:SetAttribute("KineticC0", nil)
 		end
 	end
 	if state.rig and state.rig.Parent then
@@ -515,13 +537,21 @@ end
 
 -- re-read joints after props get added / removed
 local function rescan()
+	local old = state.jointByName
 	state.joints, state.root = Rig.getJoints(state.rig)
 	state.jointByName, state.jointByPart = {}, {}
 	for _, j in state.joints do
+		j.pose = old[j.name] and old[j.name].pose or CFrame.identity
 		state.jointByName[j.name] = j
 		state.jointByPart[j.part1] = j
 	end
 end
+
+RunService.PreRender:Connect(function()
+	if state.rig then
+		syncMotors()
+	end
+end)
 
 local function setTime(t)
 	state.time = t
@@ -591,6 +621,8 @@ local function loadRig(model)
 	if model then
 		rescan()
 		state.anim = Store.load(model) or AnimData.new()
+		-- studio's blue selection box fights the outline, so drop it
+		Selection:Set({})
 		plugin:Activate(true)
 		flash("loaded " .. model.Name .. "  |  click a body part to pose it")
 	else
@@ -606,7 +638,7 @@ local function keyJoints(label, names)
 		for _, name in names do
 			local j = state.jointByName[name]
 			if j then
-				local k = AnimData.setKey(state.anim, name, state.time, j.motor.Transform, state.defStyle, state.defDir)
+				local k = AnimData.setKey(state.anim, name, state.time, j.pose, state.defStyle, state.defDir)
 				if name == state.selJoint then
 					state.selKey = k
 					state.selLane = name
@@ -641,9 +673,9 @@ gizmo.onCommit = function()
 		-- moving an attached prop changes how it's held
 		local j = state.jointByName[name]
 		local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
-			return state.jointByName[n].motor.Transform
+			return state.jointByName[n].pose
 		end)
-		local propWorld = world[j.parent] * j.c0 * j.motor.Transform * j.c1:Inverse()
+		local propWorld = world[j.parent] * j.c0 * j.pose * j.c1:Inverse()
 		commit("Grip", function()
 			prop.grip = world[to]:Inverse() * propWorld
 		end)
@@ -771,7 +803,7 @@ gizmo.onChange = function()
 			for _, n in { def.upper, def.lower, def.foot } do
 				local j = n and state.jointByName[n]
 				if j then
-					j.motor.Transform = pose[n]
+					j.pose = pose[n]
 				end
 			end
 		end
@@ -798,7 +830,7 @@ local function setPlate(def, plate)
 	Feet.solveLeg(state, def, pose, Feet.footFromPlate(state, def, plate))
 	Feet.apply(state, pose, state.time, def.foot)
 	for _, n in legNames() do
-		state.jointByName[n].motor.Transform = pose[n]
+		state.jointByName[n].pose = pose[n]
 	end
 	drawPlates(pose)
 end
@@ -908,22 +940,21 @@ mouse.Button1Up:Connect(function()
 	end
 	gizmo:release()
 end)
-mouse.Button1Down:Connect(function()
-	if not state.rig or gizmo.hovering or Window.over(mouse.X, mouse.Y) then
-		return
+-- what a click on this part would grab: joint or foot plate, plus what to outline
+local function pickAt(target)
+	if not (state.rig and target) then
+		return nil
 	end
-	local target = mouse.Target
-	if target and target.Parent == plateFolder and target:GetAttribute("Foot") then
+	if target.Parent == plateFolder and target:GetAttribute("Foot") then
 		for _, def in Feet.list(state) do
 			if def.foot == target:GetAttribute("Foot") then
-				selectPlate(def)
-				startFree()
+				return nil, def, target
 			end
 		end
-		return
+		return nil
 	end
-	if not target or not target:IsDescendantOf(state.rig) then
-		return
+	if not target:IsDescendantOf(state.rig) then
+		return nil
 	end
 	if target.Parent and target.Parent:IsA("Accessory") then
 		local weld = target:FindFirstChildWhichIsA("JointInstance")
@@ -932,21 +963,70 @@ mouse.Button1Down:Connect(function()
 		end
 	end
 	local j = target and state.jointByPart[target]
-	if not j then
+	local outline = target
+	if not j and target then
 		local propModel = target:FindFirstAncestorWhichIsA("Model")
 		local propName = propModel and propModel:GetAttribute("KineticProp")
 		j = propName and state.jointByName[propName]
+		outline = propModel
 	end
-	if j then
+	return j, nil, j and outline
+end
+
+local function clickPick(drag)
+	local j, plate = pickAt(mouse.Target)
+	if plate then
+		selectPlate(plate)
+		if drag then
+			startFree()
+		end
+	elseif j then
 		if state.selJoint ~= j.name or gizmo.custom then
 			selectJoint(j.name)
 		end
 		-- resize uses its handles only, clicking just picks
-		if gizmo.mode ~= "Resize" then
+		if drag and gizmo.mode ~= "Resize" then
 			startFree()
 		end
 	end
+end
+
+mouse.Button1Down:Connect(function()
+	if not state.rig or gizmo.hovering or Window.over(mouse.X, mouse.Y) then
+		return
+	end
+	clickPick(true)
 end)
+
+-- subtle red outline on whatever a click would grab
+local hoverLine = Instance.new("Highlight")
+hoverLine.Name = "KineticHover"
+hoverLine.Archivable = false
+hoverLine.DepthMode = Enum.HighlightDepthMode.Occluded
+hoverLine.FillColor = Theme.crimson2
+hoverLine.FillTransparency = 0.92
+hoverLine.OutlineColor = Theme.crimson2
+hoverLine.OutlineTransparency = 0.25
+
+local function updateHover()
+	local show
+	if state.rig and not free and not gizmo.dragging and not Window.over(mouse.X, mouse.Y) then
+		local j, plate, outline = pickAt(mouse.Target)
+		if plate or (j and j.name ~= state.selJoint) then
+			show = outline
+		end
+	end
+	if hoverLine.Adornee ~= show then
+		hoverLine.Adornee = show
+		hoverLine.Parent = show and workspace.CurrentCamera or nil
+	end
+end
+mouse.Move:Connect(updateHover)
+mouse.Button1Down:Connect(updateHover)
+gizmo.onClickThrough = function()
+	clickPick(false)
+	updateHover()
+end
 
 for _, w in { animWin, toolsWin } do
 	w.Focused:Connect(function()
@@ -962,7 +1042,6 @@ local function spawnRig(kind)
 		return Rig.spawn(kind)
 	end)
 	if ok and model then
-		Selection:Set({ model })
 		loadRig(model)
 	else
 		flash("spawn failed, check output")
@@ -1002,7 +1081,6 @@ actions["Make Animatable"] = function()
 		return Rig.makeAnimatable(items)
 	end)
 	if ok and model then
-		Selection:Set({ model })
 		loadRig(model)
 	end
 end
@@ -1081,9 +1159,27 @@ local rigDot = new("Frame", {
 	BorderSizePixel = 0,
 	Parent = rigChip,
 }, { Ui.corner(4) })
+rigChip.LayoutOrder = 1
+Ui.chevron(rigChip)
 rigChip.Activated:Connect(function()
 	Ui.openMenu(rigChip, rigMenu, run)
 end)
+
+-- x next to the chip: stop animating, rig goes back to rest
+actions["Stop Animating"] = function()
+	if state.rig then
+		local name = state.rig.Name
+		play(false)
+		loadRig(nil)
+		flash("stopped animating " .. name .. ", it's back in its rest pose")
+	end
+end
+local rigStop = Ui.button("×", "ghost", "stop animating this rig (it goes back to its rest pose, keys stay saved)", actions["Stop Animating"], 26)
+rigStop.Size = UDim2.fromOffset(26, 26)
+rigStop.TextSize = 16
+rigStop.LayoutOrder = 2
+rigStop.Visible = false
+rigStop.Parent = leftGroup
 
 -- transport
 local transport = new("Frame", {
@@ -1166,7 +1262,7 @@ tbtn("|◀", "jump to the start", function()
 	setTime(0)
 end, 1)
 tbtn("◀", "previous key (selected track, or any track)", actions["Previous Key"], 2)
-local playBtn = tbtn("▶", "play / pause", function()
+local playBtn = tbtn("▶", "play / pause  (Space)", function()
 	play(not state.playing)
 end, 3, 36)
 playBtn:SetAttribute("Hot", true)
@@ -1179,14 +1275,15 @@ tbtn("▶|", "jump to the end", function()
 	play(false)
 	setTime(state.anim.length)
 end, 5)
-local loopBtn = tbtn("↻", "loop the animation (also loops in game)", function()
+local loopBtn = tbtn("LOOP", "loop the animation (also loops in game)", function()
 	if state.rig then
 		commit("Loop", function()
 			state.anim.loop = not state.anim.loop
 		end)
 	end
-end, 6)
+end, 6, 40)
 loopBtn:SetAttribute("Hot", true)
+loopBtn.TextSize = 10
 
 -- time readout
 local timeLabel = new("TextLabel", {
@@ -1373,14 +1470,15 @@ updateTransport = function()
 	if shownRig ~= (state.rig or false) then
 		shownRig = state.rig or false
 		if state.rig then
-			rigChip.Text = string.format('   <b>%s</b>  <font color="#6F6660">%s ▾</font>', state.rig.Name, tostring(state.rig:GetAttribute("KineticRig") or "Rig"))
+			rigChip.Text = string.format('   <b>%s</b>  <font color="#6F6660">%s</font>', state.rig.Name, tostring(state.rig:GetAttribute("KineticRig") or "Rig"))
 			rigDot.BackgroundColor3 = Color3.fromRGB(79, 209, 139)
 			animWin.statusSlot.Text = state.rig.Name .. " · autosaved"
 		else
-			rigChip.Text = '   <b>No rig</b>  <font color="#6F6660">pick ▾</font>'
+			rigChip.Text = '   <b>No rig</b>  <font color="#6F6660">pick</font>'
 			rigDot.BackgroundColor3 = Theme.creamMute
 			animWin.statusSlot.Text = ""
 		end
+		rigStop.Visible = state.rig ~= nil
 		setHint(nil)
 	end
 end
@@ -1457,7 +1555,7 @@ local function commitBoxes()
 		return
 	end
 	local r, p = readBoxes()
-	j.motor.Transform = CFrame.new(p[1], p[2], p[3]) * CFrame.fromEulerAnglesXYZ(math.rad(r[1]), math.rad(r[2]), math.rad(r[3]))
+	j.pose = CFrame.new(p[1], p[2], p[3]) * CFrame.fromEulerAnglesXYZ(math.rad(r[1]), math.rad(r[2]), math.rad(r[3]))
 	keyJoints("Edit Transform", { j.name })
 end
 local function axisRow(list, labelText, hint, order)
@@ -1495,7 +1593,7 @@ syncTransform = function()
 		end
 		return
 	end
-	local cf = j.motor.Transform
+	local cf = j.pose
 	local rx, ry, rz = cf:ToEulerAnglesXYZ()
 	local r = { rx, ry, rz }
 	local p = cf.Position
@@ -1647,7 +1745,7 @@ local function doMirror(mode, label)
 	local result = Pose.mirror(state, mode)
 	commit(label, function()
 		for name, cf in result do
-			state.jointByName[name].motor.Transform = cf
+			state.jointByName[name].pose = cf
 			AnimData.setKey(state.anim, name, state.time, cf, state.defStyle, state.defDir)
 		end
 	end)
@@ -1658,7 +1756,7 @@ actions["Copy Pose"] = function()
 	end
 	state.clipboard = {}
 	for _, j in state.joints do
-		state.clipboard[j.name] = j.motor.Transform
+		state.clipboard[j.name] = j.pose
 	end
 	flash("pose copied")
 end
@@ -1787,12 +1885,12 @@ end
 actions["Reset Joint"] = function()
 	local j = needJoint()
 	if j then
-		j.motor.Transform = CFrame.identity
+		j.pose = CFrame.identity
 		keyJoints("Reset Joint", { j.name })
 	end
 end
 local keysRow = Ui.row(keysBody, 1)
-cell(keysRow, Ui.button("Key Joint", "primary", "save the selected joint's pose at the playhead", actions["Key Joint"]))
+cell(keysRow, Ui.button("Key Joint", "primary", "save the selected joint's pose at the playhead  (K)", actions["Key Joint"]))
 cell(keysRow, Ui.button("Key All", "ghost", "save every joint's pose at the playhead", actions["Key All"]))
 cell(keysRow, Ui.button("Delete Key", "ghost", "delete the selected key (or right click it)", actions["Delete Key"]))
 cell(keysRow, Ui.button("Reset Joint", "ghost", "put the selected joint back to rest and key it", actions["Reset Joint"]))
@@ -2522,20 +2620,32 @@ end
 
 -- shortcuts: x rotate, z move, v resize (ctrl / shift combos are left alone)
 local shortcutModes = { [Enum.KeyCode.X] = "Rotate", [Enum.KeyCode.Z] = "Move", [Enum.KeyCode.V] = "Resize" }
+local shortcutActions = {
+	[Enum.KeyCode.Space] = function()
+		play(not state.playing)
+	end,
+	[Enum.KeyCode.K] = actions["Key Joint"],
+}
+local modKeys = { Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt, Enum.KeyCode.LeftMeta, Enum.KeyCode.RightMeta }
 UserInputService.InputBegan:Connect(function(input, processed)
 	local mode = shortcutModes[input.KeyCode]
-	if not mode or processed or not (animWidget.Enabled and state.rig) then
+	local fn = shortcutActions[input.KeyCode]
+	if not (mode or fn) or processed or not (animWidget.Enabled and state.rig) then
 		return
 	end
 	if UserInputService:GetFocusedTextBox() then
 		return
 	end
-	for _, k in { Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt, Enum.KeyCode.LeftMeta, Enum.KeyCode.RightMeta } do
+	for _, k in modKeys do
 		if UserInputService:IsKeyDown(k) then
 			return
 		end
 	end
-	setMode(mode)
+	if mode then
+		setMode(mode)
+	else
+		fn()
+	end
 end)
 
 -- zoom slider drives the timeline
@@ -2640,6 +2750,8 @@ animWidget:GetPropertyChangedSignal("Enabled"):Connect(function()
 		play(false)
 		resetRig()
 		gizmo:set(nil)
+		hoverLine.Adornee = nil
+		hoverLine.Parent = nil
 		onion:clear()
 		plateFolder.Parent = nil
 		if state.camView and state.savedCam then
@@ -2659,6 +2771,7 @@ animButton:SetActive(animWidget.Enabled)
 toolsButton:SetActive(toolsWidget.Enabled)
 
 plugin.Unloading:Connect(function()
+	hoverLine:Destroy()
 	animWin:destroy()
 	toolsWin:destroy()
 	stopLoop()

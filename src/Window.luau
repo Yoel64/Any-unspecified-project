@@ -213,10 +213,7 @@ function Window.new(plugin, id, title, defaults)
 	local grip = new("TextButton", {
 		Name = "Grip",
 		AutoButtonColor = false,
-		Text = "◢",
-		TextColor3 = Theme.crimson2,
-		TextTransparency = 0.3,
-		TextSize = 10,
+		Text = "",
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(1, 1),
 		Position = UDim2.fromScale(1, 1),
@@ -224,6 +221,18 @@ function Window.new(plugin, id, title, defaults)
 		ZIndex = 36,
 		Parent = self.frame,
 	})
+	-- grip dots in a little triangle
+	for _, d in { { 11, 11 }, { 7, 11 }, { 11, 7 }, { 3, 11 }, { 7, 7 }, { 11, 3 } } do
+		new("Frame", {
+			BackgroundColor3 = Theme.crimson2,
+			BackgroundTransparency = 0.3,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(d[1] - 1, d[2] - 1),
+			Size = UDim2.fromOffset(2, 2),
+			ZIndex = 36,
+			Parent = grip,
+		})
+	end
 
 	-- menus and drag catchers live here so they can cover the whole screen
 	self.overlay = new("Frame", {

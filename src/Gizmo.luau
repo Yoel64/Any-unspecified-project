@@ -54,6 +54,7 @@ function Gizmo.new()
 	self.onBegin = nil
 	self.ikBegin = nil
 	self.ikMove = nil
+	self.onClickThrough = nil -- quick tap on a handle, pick what's behind it
 	self.resizeBegin = nil -- function(joint) -> true if it can be resized
 	self.resizeMove = nil -- function(dist)
 	self.resizeCommit = nil
@@ -74,20 +75,41 @@ function Gizmo.new()
 		end
 	end)
 
-	self.arcs.MouseButton1Down:Connect(function()
-		self:begin(false)
-	end)
-	self.handles.MouseButton1Down:Connect(function()
-		self:begin(false)
-	end)
-	self.arcs.MouseButton1Up:Connect(function()
-		self:finish()
-	end)
-	self.handles.MouseButton1Up:Connect(function()
-		self:finish()
-	end)
+	-- quick tap falls through to whatever limb is behind, hold or drag grabs the handle
+	local HOLD, ROT_MIN, MOVE_MIN = 0.2, math.rad(1.5), 0.08
+	local function press()
+		self.pressAt = os.clock()
+	end
+	local function ready(amount, min)
+		if self.dragging then
+			return true
+		end
+		if not self.pressAt then
+			return false
+		end
+		if math.abs(amount) >= min or os.clock() - self.pressAt >= HOLD then
+			self.pressAt = nil
+			self:begin(false)
+		end
+		return self.dragging
+	end
+	local function lift()
+		if self.dragging then
+			self:finish()
+		elseif self.pressAt then
+			local quick = os.clock() - self.pressAt < HOLD
+			self.pressAt = nil
+			if quick and self.onClickThrough then
+				self.onClickThrough()
+			end
+		end
+	end
+	self.arcs.MouseButton1Down:Connect(press)
+	self.handles.MouseButton1Down:Connect(press)
+	self.arcs.MouseButton1Up:Connect(lift)
+	self.handles.MouseButton1Up:Connect(lift)
 	self.arcs.MouseDrag:Connect(function(axis, angle)
-		if not self.dragging then
+		if not ready(angle, ROT_MIN) then
 			return
 		end
 		if self.snap > 0 then
@@ -97,7 +119,7 @@ function Gizmo.new()
 		self:rotateBy(self.startAdorn:VectorToWorldSpace(Vector3.FromAxis(axis)), angle)
 	end)
 	self.handles.MouseDrag:Connect(function(face, dist)
-		if not self.dragging then
+		if not ready(dist, MOVE_MIN) then
 			return
 		end
 		if self.snap > 0 then
@@ -182,12 +204,13 @@ function Gizmo:begin(free)
 	end
 	self.startAdorn = self.helper.CFrame
 	self.dragging = true
+	self.moved = false
 	if self.custom then
 		self.custom.begin()
 		return
 	end
 	local j = self.joint
-	self.start = j.motor.Transform
+	self.start = j.pose
 	self.startBase = self.frames(j)
 	if self.onBegin then
 		self.onBegin(j)
@@ -208,6 +231,7 @@ function Gizmo:moveBy(delta)
 	if not self.dragging then
 		return
 	end
+	self.moved = self.moved or delta.Magnitude > 0
 	if self.custom then
 		self.custom.move(delta)
 		self:refresh()
@@ -215,7 +239,7 @@ function Gizmo:moveBy(delta)
 	end
 	local j = self.joint
 	if not (self.ikMove and self.ikMove(j, delta)) then
-		j.motor.Transform = CFrame.new(self.startBase:VectorToObjectSpace(delta)) * self.start
+		j.pose = CFrame.new(self.startBase:VectorToObjectSpace(delta)) * self.start
 	end
 	self:changed()
 end
@@ -224,13 +248,14 @@ function Gizmo:rotateBy(worldAxis, angle)
 	if not self.dragging then
 		return
 	end
+	self.moved = self.moved or angle ~= 0
 	if self.custom then
 		self.custom.rotate(worldAxis, angle)
 		self:refresh()
 		return
 	end
 	local frame = self.startBase * self.start
-	self.joint.motor.Transform = self.start * CFrame.fromAxisAngle(frame:VectorToObjectSpace(worldAxis), angle)
+	self.joint.pose = self.start * CFrame.fromAxisAngle(frame:VectorToObjectSpace(worldAxis), angle)
 	self:changed()
 end
 
@@ -239,6 +264,10 @@ function Gizmo:finish()
 		return
 	end
 	self.dragging = false
+	if not self.moved then
+		self:refresh()
+		return
+	end
 	if self.custom then
 		self.custom.commit()
 	elseif self.onCommit then

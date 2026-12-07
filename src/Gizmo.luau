@@ -33,6 +33,10 @@ function Gizmo.new()
 	self.handles.Style = Enum.HandlesStyle.Movement
 	self.handles.Color3 = Theme.redHint
 	self.handles.Parent = self.folder
+	self.sizer = Instance.new("Handles")
+	self.sizer.Style = Enum.HandlesStyle.Resize
+	self.sizer.Color3 = Theme.cream
+	self.sizer.Parent = self.folder
 
 	self.mode = "Rotate"
 	self.space = "Rig"
@@ -50,6 +54,25 @@ function Gizmo.new()
 	self.onBegin = nil
 	self.ikBegin = nil
 	self.ikMove = nil
+	self.resizeBegin = nil -- function(joint) -> true if it can be resized
+	self.resizeMove = nil -- function(dist)
+	self.resizeCommit = nil
+
+	self.sizer.MouseButton1Down:Connect(function()
+		self.resizing = self.joint ~= nil and self.resizeBegin ~= nil and self.resizeBegin(self.joint) == true
+	end)
+	self.sizer.MouseDrag:Connect(function(_, dist)
+		if self.resizing then
+			self.resizeMove(dist)
+		end
+	end)
+	self.sizer.MouseButton1Up:Connect(function()
+		if self.resizing then
+			self.resizing = false
+			self.resizeCommit()
+			self:refresh()
+		end
+	end)
 
 	self.arcs.MouseButton1Down:Connect(function()
 		self:begin(false)
@@ -83,7 +106,7 @@ function Gizmo.new()
 		end
 		self:moveBy(self.startAdorn:VectorToWorldSpace(Vector3.FromNormalId(face)) * dist)
 	end)
-	for _, h in { self.arcs, self.handles } do
+	for _, h in { self.arcs, self.handles, self.sizer } do
 		h.MouseEnter:Connect(function()
 			self.hovering = true
 		end)
@@ -114,6 +137,7 @@ function Gizmo:refresh()
 		self.box.Adornee = nil
 		self.arcs.Adornee = nil
 		self.handles.Adornee = nil
+		self.sizer.Adornee = nil
 		self.hovering = false
 		return
 	end
@@ -126,6 +150,7 @@ function Gizmo:refresh()
 	self.box.Adornee = self.helper
 	self.arcs.Adornee = self.mode == "Rotate" and self.helper or nil
 	self.handles.Adornee = self.mode == "Move" and self.helper or nil
+	self.sizer.Adornee = self.mode == "Resize" and self.joint and self.helper or nil
 end
 
 function Gizmo:set(joint)

@@ -3,6 +3,7 @@ local Selection = game:GetService("Selection")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
 
 local Theme = require(script.Theme)
 local Ui = require(script.Ui)
@@ -940,7 +941,10 @@ mouse.Button1Down:Connect(function()
 		if state.selJoint ~= j.name or gizmo.custom then
 			selectJoint(j.name)
 		end
-		startFree()
+		-- resize uses its handles only, clicking just picks
+		if gizmo.mode ~= "Resize" then
+			startFree()
+		end
 	end
 end)
 
@@ -1414,15 +1418,26 @@ local trBody, trSummary = Ui.section("Transform", pages.Pose, 1, true)
 local setModeSeg
 local function setMode(v)
 	state.ikOn = v == "IK"
-	gizmo:setMode(v == "Rotate" and "Rotate" or "Move")
+	gizmo:setMode(v == "IK" and "Move" or v)
 	setModeSeg(v)
 	trSummary(v)
 	if v == "IK" then
 		flash("IK: drag a hand or foot and the whole arm / leg follows")
+	elseif v == "Resize" then
+		flash("resize works on props and tools (roblox animations can't scale body parts)")
 	end
 end
 local modeSeg
-modeSeg, setModeSeg = Ui.segmented({ "Rotate", "Move", "IK" }, "Rotate", "Rotate = rings, Move = arrows, IK = drag hands / feet and the limb follows", setMode)
+local function keyTag(name, key)
+	return string.format('%s <font color="#6F6660" size="10">%s</font>', name, key)
+end
+modeSeg, setModeSeg = Ui.segmented(
+	{ "Rotate", "Move", "Resize", "IK" },
+	"Rotate",
+	"X rotate · Z move · V resize props · IK drags hands / feet and the limb follows",
+	setMode,
+	{ keyTag("Rotate", "X"), keyTag("Move", "Z"), keyTag("Resize", "V"), "IK" }
+)
 place(modeSeg, trBody, 1)
 trSummary("Rotate")
 
@@ -2045,19 +2060,8 @@ cell(addRow, Ui.button("Remove Prop", "ghost", "delete the selected prop from th
 	end
 end))
 
-local lookBody = Ui.section("Prop Look", pages.Props, 2)
-Ui.caption(lookBody, "scale + fade keys, great for 3d vfx props", 0)
-local lookScale = Ui.field(lookBody, "Scale", "1", "prop scale for Key Look (1 = normal)", nil, 1)
-local lookTrans = Ui.field(lookBody, "Fade", "0", "prop transparency for Key Look (0 = solid, 1 = invisible)", nil, 2)
-local lookRow = Ui.row(lookBody, 3, 1)
-cell(lookRow, Ui.button("Key Look", "primary", "key the prop's scale + transparency at the playhead", function()
-	local name = selectedProp()
-	if not name then
-		return
-	end
+local function keyLook(name, sc, tr)
 	local prop = state.anim.props[name]
-	local sc = tonumber(lookScale.Text) or 1
-	local tr = math.clamp(tonumber(lookTrans.Text) or 0, 0, 1)
 	commit("Key Look", function()
 		local list = prop.vis
 		local key
@@ -2075,6 +2079,54 @@ cell(lookRow, Ui.button("Key Look", "primary", "key the prop's scale + transpare
 		end
 		state.selKey, state.selLane = key, "@vis:" .. name
 	end)
+end
+
+-- resize handles key the prop's scale
+local sizing
+gizmo.resizeBegin = function(j)
+	local prop = state.anim.props[j.name]
+	if not prop then
+		flash("body parts can't be resized in roblox animations, resize works on props / tools")
+		return false
+	end
+	if state.playing then
+		play(false)
+	end
+	local sc, tr = Props.sampleLook(prop, state.time)
+	sizing = { name = j.name, sc = sc, tr = tr, base = j.part1.Size.Magnitude / math.max(sc, 0.01), now = sc }
+	return true
+end
+gizmo.resizeMove = function(dist)
+	if not sizing then
+		return
+	end
+	local sc = math.max(sizing.sc + dist / math.max(sizing.base * 0.5, 0.1), 0.05)
+	if gizmo.snap > 0 then
+		sc = math.max(math.round(sc * 10) / 10, 0.1)
+	end
+	sizing.now = sc
+	Props.previewLook(state, sizing.name, sc, sizing.tr)
+	setHint(string.format("scale %.2f", sc))
+end
+gizmo.resizeCommit = function()
+	if sizing then
+		local s = sizing
+		sizing = nil
+		keyLook(s.name, s.now, s.tr)
+	end
+end
+
+local lookBody = Ui.section("Prop Look", pages.Props, 2)
+Ui.caption(lookBody, "scale + fade keys, great for 3d vfx props", 0)
+local lookScale = Ui.field(lookBody, "Scale", "1", "prop scale for Key Look (1 = normal)", nil, 1)
+local lookTrans = Ui.field(lookBody, "Fade", "0", "prop transparency for Key Look (0 = solid, 1 = invisible)", nil, 2)
+local lookRow = Ui.row(lookBody, 3, 1)
+cell(lookRow, Ui.button("Key Look", "primary", "key the prop's scale + transparency at the playhead", function()
+	local name = selectedProp()
+	if not name then
+		return
+	end
+	keyLook(name, tonumber(lookScale.Text) or 1, math.clamp(tonumber(lookTrans.Text) or 0, 0, 1))
 end))
 
 -- ============ FX TAB ============
@@ -2467,6 +2519,24 @@ refreshInspector = function()
 	end
 	syncTransform()
 end
+
+-- shortcuts: x rotate, z move, v resize (ctrl / shift combos are left alone)
+local shortcutModes = { [Enum.KeyCode.X] = "Rotate", [Enum.KeyCode.Z] = "Move", [Enum.KeyCode.V] = "Resize" }
+UserInputService.InputBegan:Connect(function(input, processed)
+	local mode = shortcutModes[input.KeyCode]
+	if not mode or processed or not (animWidget.Enabled and state.rig) then
+		return
+	end
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+	for _, k in { Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl, Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift, Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt, Enum.KeyCode.LeftMeta, Enum.KeyCode.RightMeta } do
+		if UserInputService:IsKeyDown(k) then
+			return
+		end
+	end
+	setMode(mode)
+end)
 
 -- zoom slider drives the timeline
 local function setZoomFrom(x)

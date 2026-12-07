@@ -85,6 +85,11 @@ local function setLook(model, sc, tr)
 	end
 end
 
+-- live preview while dragging the resize handles
+function Props.previewLook(state, name, sc, tr)
+	setLook(Props.modelOf(state, name), sc, tr)
+end
+
 function Props.applyLook(state, t)
 	for name, prop in state.anim.props do
 		if #prop.vis > 0 then

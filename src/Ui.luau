@@ -253,7 +253,7 @@ function Ui.toggle(text, on, hint, onChange)
 end
 
 -- pill of options, one lit
-function Ui.segmented(options, current, hint, onPick)
+function Ui.segmented(options, current, hint, onPick, labels)
 	local frame = new("Frame", {
 		BackgroundColor3 = Theme.ink,
 		BackgroundTransparency = 0.45,
@@ -279,7 +279,8 @@ function Ui.segmented(options, current, hint, onPick)
 			BackgroundColor3 = Theme.cream,
 			BackgroundTransparency = 1,
 			Size = UDim2.new(1 / #options, -2 * (#options - 1) / #options, 1, 0),
-			Text = opt,
+			Text = labels and labels[i] or opt,
+			RichText = labels ~= nil,
 			TextSize = 12,
 			FontFace = Theme.fontSemi,
 			TextColor3 = Theme.creamDim,

@@ -72,10 +72,23 @@ local state = {
 	sfxVol = 0.5,
 	attachTarget = "Right Hand",
 	showPlates = true,
+	pinFeet = true,
+	advanced = false,
+	dragPlane = "Camera",
 	shakeStrength = 1,
 }
 
 local gizmo = Gizmo.new()
+gizmo.frames = function(j)
+	local world = Rig.solveWorld(state.joints, state.root.Name, function(n)
+		return state.jointByName[n].motor.Transform
+	end)
+	local rootCF = state.root.CFrame
+	return rootCF * world[j.parent] * j.c0, rootCF * world[j.name]
+end
+gizmo.rigRotation = function()
+	return state.root.CFrame.Rotation
+end
 local onion = Onion.new()
 local timeline
 local refreshInspector, updateTransport
@@ -222,6 +235,7 @@ local function applyPose()
 	if not state.playing then
 		drawPlates(pose)
 	end
+	gizmo:refresh()
 end
 
 -- which foot (if any) the selected joint belongs to
@@ -384,15 +398,16 @@ end
 
 -- ik hooks
 local ikChain, ikStartTip
-gizmo.ikBegin = function(j)
+gizmo.ikBegin = function(j, free)
 	ikChain = nil
-	if state.ikOn then
+	-- dragging a limb by hand always uses ik, top level parts just slide
+	if state.ikOn or (free and j.parent ~= state.root.Name) then
 		ikChain = Pose.ikChain(state, j.name)
 		ikStartTip = Pose.ikTip(state, ikChain)
 	end
 end
 gizmo.ikMove = function(_, offset)
-	if not (state.ikOn and ikChain) then
+	if not ikChain then
 		return false
 	end
 	Pose.ikSolve(state, ikChain, ikStartTip + offset)
@@ -415,7 +430,9 @@ gizmo.onCommit = function()
 		ikChain = nil
 		return
 	end
-	if state.rig and Feet.active(state.anim) and state.selJoint then
+	local wasPinned = pinned
+	pinned = nil
+	if state.rig and (Feet.active(state.anim) or wasPinned) and state.selJoint then
 		local dragged = footOf(state.selJoint)
 		local names = { state.selJoint }
 		for _, def in Feet.list(state) do
@@ -503,13 +520,33 @@ local function play(on)
 	end
 end
 
+-- legs stay put while the body moves
+local pinned
+gizmo.onBegin = function(j)
+	pinned = nil
+	if state.pinFeet and not footOf(j.name) and #Feet.list(state) > 0 then
+		local pose = motorPose()
+		pinned = {}
+		for _, def in Feet.list(state) do
+			pinned[def.foot] = Feet.footWorld(state, pose, def.foot)
+		end
+	end
+end
+
 gizmo.onChange = function()
 	if state.playing then
 		play(false)
 	end
-	if state.rig and Feet.active(state.anim) then
+	if state.rig and (Feet.active(state.anim) or pinned) then
 		local pose = motorPose()
 		Feet.apply(state, pose, state.time, footOf(state.selJoint))
+		if pinned then
+			for _, def in Feet.list(state) do
+				if pinned[def.foot] and not Feet.plantAt(state.anim, def.foot, state.time) then
+					Feet.solveLeg(state, def, pose, pinned[def.foot])
+				end
+			end
+		end
 		for _, def in Feet.list(state) do
 			for _, n in { def.upper, def.lower, def.foot } do
 				local j = n and state.jointByName[n]
@@ -591,7 +628,64 @@ end
 
 -- picking parts in the world
 local mouse = plugin:GetMouse()
+
+-- free drag: grab a part and drag it on a plane
+local free
+local function dragNormal()
+	local r = state.root.CFrame
+	if state.advanced and state.dragPlane == "Ground" then
+		return r.UpVector
+	elseif state.advanced and state.dragPlane == "Front" then
+		return r.LookVector
+	elseif state.advanced and state.dragPlane == "Side" then
+		return r.RightVector
+	end
+	return workspace.CurrentCamera.CFrame.LookVector
+end
+local function hitPlane(point, normal)
+	local ray = mouse.UnitRay
+	local denom = ray.Direction:Dot(normal)
+	if math.abs(denom) < 1e-4 then
+		return nil
+	end
+	local t = (point - ray.Origin):Dot(normal) / denom
+	return t > 0 and ray.Origin + ray.Direction * t or nil
+end
+local function startFree()
+	local point = gizmo.helper.CFrame.Position
+	local normal = dragNormal()
+	local hit = hitPlane(point, normal)
+	if hit then
+		free = { point = point, normal = normal, start = hit, moved = false }
+		gizmo:begin(true)
+	end
+end
+mouse.Move:Connect(function()
+	if not free then
+		return
+	end
+	local hit = hitPlane(free.point, free.normal)
+	if not hit then
+		return
+	end
+	local delta = hit - free.start
+	if not free.moved and delta.Magnitude < 0.05 then
+		return
+	end
+	free.moved = true
+	gizmo:moveBy(delta)
+end)
 mouse.Button1Up:Connect(function()
+	if free then
+		local moved = free.moved
+		free = nil
+		if moved then
+			gizmo:finish()
+		else
+			gizmo:cancel()
+		end
+		return
+	end
 	gizmo:release()
 end)
 mouse.Button1Down:Connect(function()
@@ -603,6 +697,7 @@ mouse.Button1Down:Connect(function()
 		for _, def in Feet.list(state) do
 			if def.foot == target:GetAttribute("Foot") then
 				selectPlate(def)
+				startFree()
 			end
 		end
 		return
@@ -623,7 +718,10 @@ mouse.Button1Down:Connect(function()
 		j = propName and state.jointByName[propName]
 	end
 	if j then
-		selectJoint(j.name)
+		if state.selJoint ~= j.name or gizmo.custom then
+			selectJoint(j.name)
+		end
+		startFree()
 	end
 end)
 
@@ -973,7 +1071,27 @@ Ui.dropdown({ "Snap Off", "5", "15", "45" }, "Snap Off", "rotation snap in degre
 end).Parent = poseRow
 Ui.setActive(rotBtn, true)
 
-local mirrorRow = Ui.row(poseSec, 2)
+local dragRow = Ui.row(poseSec, 2)
+local spaceBtn, advBtn
+spaceBtn = Ui.button("Axes: Rig", "ghost", "arrows follow the character's directions (Rig) or the part's own tilt (Local)", function()
+	gizmo:setSpace(gizmo.space == "Rig" and "Local" or "Rig")
+	spaceBtn.Text = "Axes: " .. gizmo.space
+end)
+spaceBtn.Parent = dragRow
+local planeDrop
+advBtn = Ui.button("Advanced", "ghost", "lock hand dragging to a plane for precise diagonal moves", function()
+	state.advanced = not state.advanced
+	Ui.setActive(advBtn, state.advanced)
+	planeDrop.Visible = state.advanced
+end)
+advBtn.Parent = dragRow
+planeDrop = Ui.dropdown({ "Camera", "Ground", "Front", "Side" }, "Camera", "plane you drag on: Ground = forward/sideways, Front = up/sideways, Side = up/forward", function(v)
+	state.dragPlane = v
+end)
+planeDrop.Visible = false
+planeDrop.Parent = dragRow
+
+local mirrorRow = Ui.row(poseSec, 3)
 local function doMirror(mode, label)
 	if not state.rig then
 		return
@@ -1088,6 +1206,13 @@ local floorBox = Ui.textbox("floor", "floor height (studs from the root). blank 
 	end)
 end)
 floorBox.Parent = feetRow
+local pinBtn
+pinBtn = Ui.button("Pin Feet", "ghost", "feet stay where they are while you move / rotate the body", function()
+	state.pinFeet = not state.pinFeet
+	Ui.setActive(pinBtn, state.pinFeet)
+end)
+pinBtn.Parent = feetRow
+Ui.setActive(pinBtn, true)
 local sinkBox = Ui.textbox("sink 0", "how far the foot sinks through its plate in studs (0 = sole sits on the plate)", function(text)
 	local n = tonumber(text)
 	if n and state.rig then

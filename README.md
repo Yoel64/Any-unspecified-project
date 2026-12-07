@@ -17,6 +17,9 @@ free roblox studio animator plugin.
 - foot planting: plates under the feet, Plant L / Plant R locks a foot to the floor across time
   (no foot sliding), legs bend with 2 bone IK, toe stays put and the heel lifts when the body
   moves too far. baked into the export
+- drag anything by hand (limbs use ik, the root slides) or use axis locked arrows that follow
+  the rig's directions (Axes: Rig / Local). Advanced = lock hand dragging to a plane for diagonals
+- Pin Feet: feet stay put while you move / rotate the body, so body and legs stay separate
 - foot plates are draggable: click a plate, move/rotate it and the leg follows. plates can't go
   through the floor (Ground), the foot rides on its plate with an adjustable Sink
 - onion skin: keys or time step, 0-3 before/after, any colour, opacity

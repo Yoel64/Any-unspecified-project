@@ -24,7 +24,7 @@ Theme.glassPanel = 0.45
 Theme.glassSoft = 0.82
 
 -- paste the uploaded grain tile id here
-Theme.grain = ""
+Theme.grain = "rbxassetid://84599264820667"
 
 Theme.font = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.Medium)
 Theme.fontSemi = Font.new("rbxasset://fonts/families/BuilderSans.json", Enum.FontWeight.SemiBold)

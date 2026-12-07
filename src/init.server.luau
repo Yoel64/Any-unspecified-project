@@ -18,6 +18,7 @@ local Pose = require(script.Pose)
 local Effects = require(script.Effects)
 local Props = require(script.Props)
 local Feet = require(script.Feet)
+local Window = require(script.Window)
 local KineticPlayer = require(script.KineticPlayer)
 local StarterPack = game:GetService("StarterPack")
 
@@ -34,21 +35,27 @@ local toolsButton = toolbar:CreateButton("Kinetic Tools", "Open the tools panel"
 animButton.ClickableWhenViewportHidden = true
 toolsButton.ClickableWhenViewportHidden = true
 
-local function makeWidget(id, title, dock, w, h, minW, minH)
-	local info = DockWidgetPluginGuiInfo.new(dock, false, false, w, h, minW, minH)
-	local ok, widget = pcall(function()
-		return plugin:CreateDockWidgetPluginGuiAsync(id, info)
-	end)
-	if not ok then
-		widget = plugin:CreateDockWidgetPluginGui(id, info)
-	end
-	widget.Title = title
-	widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	return widget
-end
-
-local animWidget = makeWidget("KineticAnimator", "Kinetic Animator", Enum.InitialDockState.Bottom, 900, 260, 560, 160)
-local toolsWidget = makeWidget("KineticTools", "Kinetic Tools", Enum.InitialDockState.Right, 260, 520, 220, 200)
+-- floating windows in the viewport
+local animWin = Window.new(plugin, "KineticAnimator", "Kinetic Animator", {
+	minSize = Vector2.new(560, 160),
+	size = function(vp)
+		return Vector2.new(math.min(900, vp.X - 40), 280)
+	end,
+	pos = function(vp, size)
+		return Vector2.new((vp.X - size.X) / 2, vp.Y - size.Y - 20)
+	end,
+})
+local toolsWin = Window.new(plugin, "KineticTools", "Kinetic Tools", {
+	minSize = Vector2.new(220, 200),
+	size = function(vp)
+		return Vector2.new(270, math.min(540, vp.Y - 340))
+	end,
+	pos = function(vp, size)
+		return Vector2.new(vp.X - size.X - 20, 20)
+	end,
+})
+local animWidget = animWin.gui
+local toolsWidget = toolsWin.gui
 
 local state = {
 	rig = nil,
@@ -97,26 +104,18 @@ local onion = Onion.new()
 local timeline
 local refreshInspector, updateTransport
 
-local function makeRoot(widget)
-	local root = new("Frame", {
+local function makeRoot(win)
+	return new("Frame", {
 		BackgroundColor3 = Theme.bg,
 		BorderSizePixel = 0,
 		Size = UDim2.fromScale(1, 1),
-		Parent = widget,
+		Parent = win.body,
 	})
-	new("Frame", {
-		Name = "Overlay",
-		BackgroundTransparency = 1,
-		Size = UDim2.fromScale(1, 1),
-		ZIndex = 40,
-		Parent = root,
-	})
-	return root
 end
 
 -- timeline window
-local animRoot = makeRoot(animWidget)
-Ui.overlay = animRoot.Overlay
+local animRoot = makeRoot(animWin)
+Ui.overlay = animWin.overlay
 
 local topBar = new("ScrollingFrame", {
 	BackgroundColor3 = Theme.panel,
@@ -161,7 +160,7 @@ local timelineHolder = new("Frame", {
 }, { Ui.padding(5, 5) })
 
 -- tools window
-local toolsRoot = makeRoot(toolsWidget)
+local toolsRoot = makeRoot(toolsWin)
 local inspector = new("ScrollingFrame", {
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
@@ -693,7 +692,7 @@ mouse.Button1Up:Connect(function()
 	gizmo:release()
 end)
 mouse.Button1Down:Connect(function()
-	if not state.rig or gizmo.hovering then
+	if not state.rig or gizmo.hovering or Window.over(mouse.X, mouse.Y) then
 		return
 	end
 	local target = mouse.Target
@@ -729,8 +728,8 @@ mouse.Button1Down:Connect(function()
 	end
 end)
 
-for _, w in { animWidget, toolsWidget } do
-	w.WindowFocused:Connect(function()
+for _, w in { animWin, toolsWin } do
+	w.Focused:Connect(function()
 		if state.rig then
 			plugin:Activate(true)
 		end
@@ -1934,6 +1933,8 @@ animButton:SetActive(animWidget.Enabled)
 toolsButton:SetActive(toolsWidget.Enabled)
 
 plugin.Unloading:Connect(function()
+	animWin:destroy()
+	toolsWin:destroy()
 	stopLoop()
 	plateFolder:Destroy()
 	resetRig()

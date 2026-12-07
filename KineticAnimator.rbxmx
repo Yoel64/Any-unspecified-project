@@ -1,4 +1,4 @@
-<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Item class="Script" referent="RBX16"><Properties><string name="Name">KineticAnimator</string><ProtectedString name="Source"><![CDATA[local ChangeHistoryService = game:GetService("ChangeHistoryService")
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4"><Item class="Script" referent="RBX17"><Properties><string name="Name">KineticAnimator</string><ProtectedString name="Source"><![CDATA[local ChangeHistoryService = game:GetService("ChangeHistoryService")
 local Selection = game:GetService("Selection")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,6 +18,7 @@ local Pose = require(script.Pose)
 local Effects = require(script.Effects)
 local Props = require(script.Props)
 local Feet = require(script.Feet)
+local Window = require(script.Window)
 local KineticPlayer = require(script.KineticPlayer)
 local StarterPack = game:GetService("StarterPack")
 
@@ -34,21 +35,27 @@ local toolsButton = toolbar:CreateButton("Kinetic Tools", "Open the tools panel"
 animButton.ClickableWhenViewportHidden = true
 toolsButton.ClickableWhenViewportHidden = true
 
-local function makeWidget(id, title, dock, w, h, minW, minH)
-	local info = DockWidgetPluginGuiInfo.new(dock, false, false, w, h, minW, minH)
-	local ok, widget = pcall(function()
-		return plugin:CreateDockWidgetPluginGuiAsync(id, info)
-	end)
-	if not ok then
-		widget = plugin:CreateDockWidgetPluginGui(id, info)
-	end
-	widget.Title = title
-	widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	return widget
-end
-
-local animWidget = makeWidget("KineticAnimator", "Kinetic Animator", Enum.InitialDockState.Bottom, 900, 260, 560, 160)
-local toolsWidget = makeWidget("KineticTools", "Kinetic Tools", Enum.InitialDockState.Right, 260, 520, 220, 200)
+-- floating windows in the viewport
+local animWin = Window.new(plugin, "KineticAnimator", "Kinetic Animator", {
+	minSize = Vector2.new(560, 160),
+	size = function(vp)
+		return Vector2.new(math.min(900, vp.X - 40), 280)
+	end,
+	pos = function(vp, size)
+		return Vector2.new((vp.X - size.X) / 2, vp.Y - size.Y - 20)
+	end,
+})
+local toolsWin = Window.new(plugin, "KineticTools", "Kinetic Tools", {
+	minSize = Vector2.new(220, 200),
+	size = function(vp)
+		return Vector2.new(270, math.min(540, vp.Y - 340))
+	end,
+	pos = function(vp, size)
+		return Vector2.new(vp.X - size.X - 20, 20)
+	end,
+})
+local animWidget = animWin.gui
+local toolsWidget = toolsWin.gui
 
 local state = {
 	rig = nil,
@@ -97,26 +104,18 @@ local onion = Onion.new()
 local timeline
 local refreshInspector, updateTransport
 
-local function makeRoot(widget)
-	local root = new("Frame", {
+local function makeRoot(win)
+	return new("Frame", {
 		BackgroundColor3 = Theme.bg,
 		BorderSizePixel = 0,
 		Size = UDim2.fromScale(1, 1),
-		Parent = widget,
+		Parent = win.body,
 	})
-	new("Frame", {
-		Name = "Overlay",
-		BackgroundTransparency = 1,
-		Size = UDim2.fromScale(1, 1),
-		ZIndex = 40,
-		Parent = root,
-	})
-	return root
 end
 
 -- timeline window
-local animRoot = makeRoot(animWidget)
-Ui.overlay = animRoot.Overlay
+local animRoot = makeRoot(animWin)
+Ui.overlay = animWin.overlay
 
 local topBar = new("ScrollingFrame", {
 	BackgroundColor3 = Theme.panel,
@@ -161,7 +160,7 @@ local timelineHolder = new("Frame", {
 }, { Ui.padding(5, 5) })
 
 -- tools window
-local toolsRoot = makeRoot(toolsWidget)
+local toolsRoot = makeRoot(toolsWin)
 local inspector = new("ScrollingFrame", {
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
@@ -693,7 +692,7 @@ mouse.Button1Up:Connect(function()
 	gizmo:release()
 end)
 mouse.Button1Down:Connect(function()
-	if not state.rig or gizmo.hovering then
+	if not state.rig or gizmo.hovering or Window.over(mouse.X, mouse.Y) then
 		return
 	end
 	local target = mouse.Target
@@ -729,8 +728,8 @@ mouse.Button1Down:Connect(function()
 	end
 end)
 
-for _, w in { animWidget, toolsWidget } do
-	w.WindowFocused:Connect(function()
+for _, w in { animWin, toolsWin } do
+	w.Focused:Connect(function()
 		if state.rig then
 			plugin:Activate(true)
 		end
@@ -1934,6 +1933,8 @@ animButton:SetActive(animWidget.Enabled)
 toolsButton:SetActive(toolsWidget.Enabled)
 
 plugin.Unloading:Connect(function()
+	animWin:destroy()
+	toolsWin:destroy()
 	stopLoop()
 	plateFolder:Destroy()
 	resetRig()
@@ -4737,10 +4738,10 @@ function Ui.closeMenu()
 	end
 end
 
--- each widget has its own overlay so menus open in the right window
+-- each window has its own overlay so menus open in the right place
 function Ui.overlayFor(gui)
-	local w = gui:FindFirstAncestorWhichIsA("PluginGui")
-	return w and w:FindFirstChild("Overlay", true) or Ui.overlay
+	local w = gui:FindFirstAncestorWhichIsA("LayerCollector")
+	return w and w:FindFirstChild("Overlay") or Ui.overlay
 end
 
 function Ui.openMenu(anchor, options, onPick)
@@ -4905,14 +4906,14 @@ function Ui.field(parent, label, value, hint, onCommit, order)
 	return box
 end
 
--- full screen catcher so drags keep tracking anywhere in the widget
-function Ui.beginDrag(onMove, onEnd)
+-- full screen catcher so drags keep tracking anywhere on screen
+function Ui.beginDrag(onMove, onEnd, parent)
 	local catcher = new("TextButton", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
 		Text = "",
 		ZIndex = 100,
-		Parent = Ui.overlay,
+		Parent = parent or Ui.overlay,
 	})
 	local done = false
 	local function finish()
@@ -4935,4 +4936,245 @@ function Ui.beginDrag(onMove, onEnd)
 end
 
 return Ui
+]]></ProtectedString></Properties></Item><Item class="ModuleScript" referent="RBX16"><Properties><string name="Name">Window</string><ProtectedString name="Source"><![CDATA[local CoreGui = game:GetService("CoreGui")
+
+local Theme = require(script.Parent.Theme)
+local Ui = require(script.Parent.Ui)
+
+local new = Ui.new
+local TITLE_H = 24
+
+local Window = {}
+Window.__index = Window
+
+local all = {}
+local topOrder = 10
+
+local function viewport()
+	return workspace.CurrentCamera.ViewportSize
+end
+
+-- floating window drawn in the viewport, like moon / f3x
+function Window.new(plugin, id, title, defaults)
+	local self = setmetatable({ id = id, plugin = plugin, minSize = defaults.minSize, minimized = false }, Window)
+
+	local old = CoreGui:FindFirstChild(id)
+	if old then
+		old:Destroy()
+	end
+
+	self.gui = new("ScreenGui", {
+		Name = id,
+		Enabled = false,
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		DisplayOrder = topOrder,
+		Parent = CoreGui,
+	})
+
+	self.frame = new("Frame", {
+		Name = "Window",
+		Active = true,
+		BackgroundColor3 = Theme.bg,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Parent = self.gui,
+	}, { Ui.corner(6), Ui.stroke(Theme.crimsonDark, 0, 1) })
+
+	local bar = new("TextButton", {
+		Name = "TitleBar",
+		AutoButtonColor = false,
+		Text = "",
+		BackgroundColor3 = Theme.panel,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, TITLE_H),
+		Parent = self.frame,
+	})
+	new("Frame", {
+		BackgroundColor3 = Theme.crimson,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 1, -1),
+		Size = UDim2.new(1, 0, 0, 1),
+		Parent = bar,
+	})
+	new("Frame", {
+		BackgroundColor3 = Theme.crimson,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 9, 0.5, 0),
+		Size = UDim2.fromOffset(7, 7),
+		Rotation = 45,
+		Parent = bar,
+	})
+	new("TextLabel", {
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(24, 0),
+		Size = UDim2.new(1, -80, 1, 0),
+		Text = title,
+		TextColor3 = Theme.cream,
+		TextSize = 12,
+		FontFace = Theme.fontBold,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Parent = bar,
+	})
+
+	local function barButton(text, offset)
+		local b = new("TextButton", {
+			AutoButtonColor = false,
+			BackgroundColor3 = Theme.panel2,
+			BackgroundTransparency = 1,
+			AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, offset, 0.5, 0),
+			Size = UDim2.fromOffset(20, 18),
+			Text = text,
+			TextColor3 = Theme.creamDim,
+			TextSize = 13,
+			FontFace = Theme.fontBold,
+			Parent = bar,
+		}, { Ui.corner(4) })
+		b.MouseEnter:Connect(function()
+			b.BackgroundTransparency = 0
+			b.TextColor3 = Theme.cream
+		end)
+		b.MouseLeave:Connect(function()
+			b.BackgroundTransparency = 1
+			b.TextColor3 = Theme.creamDim
+		end)
+		return b
+	end
+	local closeBtn = barButton("×", -4)
+	local minBtn = barButton("–", -26)
+
+	self.body = new("Frame", {
+		Name = "Body",
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(0, TITLE_H),
+		Size = UDim2.new(1, 0, 1, -TITLE_H),
+		Parent = self.frame,
+	})
+
+	local grip = new("TextButton", {
+		Name = "Grip",
+		AutoButtonColor = false,
+		Text = "◢",
+		TextColor3 = Theme.crimson,
+		TextSize = 10,
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(1, 1),
+		Position = UDim2.fromScale(1, 1),
+		Size = UDim2.fromOffset(14, 14),
+		ZIndex = 30,
+		Parent = self.frame,
+	})
+
+	-- menus and drag catchers live here so they can cover the whole screen
+	self.overlay = new("Frame", {
+		Name = "Overlay",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 40,
+		Parent = self.gui,
+	})
+
+	-- load saved spot or use defaults
+	local saved = plugin:GetSetting(id .. "_win")
+	local vp = viewport()
+	local size = defaults.size(vp)
+	local pos = defaults.pos(vp, size)
+	if type(saved) == "table" and saved.w then
+		size = Vector2.new(saved.w, saved.h)
+		pos = Vector2.new(saved.x, saved.y)
+	end
+	self.size, self.pos = size, pos
+	self:layout()
+
+	bar.MouseButton1Down:Connect(function(x, y)
+		self:focus()
+		local start = Vector2.new(x, y) - self.pos
+		Ui.beginDrag(function(p)
+			self.pos = p - start
+			self:layout()
+		end, function()
+			self:save()
+		end, self.overlay)
+	end)
+	grip.MouseButton1Down:Connect(function(x, y)
+		self:focus()
+		local start, startSize = Vector2.new(x, y), self.size
+		Ui.beginDrag(function(p)
+			local d = p - start
+			self.size = Vector2.new(math.max(startSize.X + d.X, self.minSize.X), math.max(startSize.Y + d.Y, self.minSize.Y))
+			self:layout()
+		end, function()
+			self:save()
+		end, self.overlay)
+	end)
+	closeBtn.MouseButton1Click:Connect(function()
+		self.gui.Enabled = false
+	end)
+	minBtn.MouseButton1Click:Connect(function()
+		self.minimized = not self.minimized
+		minBtn.Text = self.minimized and "+" or "–"
+		self:layout()
+	end)
+	self.frame.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			self:focus()
+		end
+	end)
+
+	self.focused = Instance.new("BindableEvent")
+	self.Focused = self.focused.Event
+
+	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+		self:layout()
+	end)
+
+	table.insert(all, self)
+	return self
+end
+
+-- keeps it inside the viewport
+function Window:layout()
+	local vp = viewport()
+	local w = math.min(self.size.X, vp.X)
+	local h = self.minimized and TITLE_H or math.min(self.size.Y, vp.Y)
+	local x = math.clamp(self.pos.X, 0, math.max(vp.X - w, 0))
+	local y = math.clamp(self.pos.Y, 0, math.max(vp.Y - h, 0))
+	self.pos = Vector2.new(x, y)
+	self.frame.Position = UDim2.fromOffset(x, y)
+	self.frame.Size = UDim2.fromOffset(w, h)
+	self.body.Visible = not self.minimized
+end
+
+function Window:save()
+	self.plugin:SetSetting(self.id .. "_win", { x = self.pos.X, y = self.pos.Y, w = self.size.X, h = self.size.Y })
+end
+
+function Window:focus()
+	topOrder += 1
+	self.gui.DisplayOrder = topOrder
+	self.focused:Fire()
+end
+
+-- true when the mouse is over any open window
+function Window.over(x, y)
+	for _, w in all do
+		if w.gui.Enabled and w.gui.Parent then
+			local p, s = w.frame.AbsolutePosition, w.frame.AbsoluteSize
+			if x >= p.X and y >= p.Y and x <= p.X + s.X and y <= p.Y + s.Y then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+function Window:destroy()
+	self.gui:Destroy()
+	table.remove(all, table.find(all, self))
+end
+
+return Window
 ]]></ProtectedString></Properties></Item></Item></roblox>

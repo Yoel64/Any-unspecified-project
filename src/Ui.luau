@@ -153,10 +153,10 @@ function Ui.closeMenu()
 	end
 end
 
--- each widget has its own overlay so menus open in the right window
+-- each window has its own overlay so menus open in the right place
 function Ui.overlayFor(gui)
-	local w = gui:FindFirstAncestorWhichIsA("PluginGui")
-	return w and w:FindFirstChild("Overlay", true) or Ui.overlay
+	local w = gui:FindFirstAncestorWhichIsA("LayerCollector")
+	return w and w:FindFirstChild("Overlay") or Ui.overlay
 end
 
 function Ui.openMenu(anchor, options, onPick)
@@ -321,14 +321,14 @@ function Ui.field(parent, label, value, hint, onCommit, order)
 	return box
 end
 
--- full screen catcher so drags keep tracking anywhere in the widget
-function Ui.beginDrag(onMove, onEnd)
+-- full screen catcher so drags keep tracking anywhere on screen
+function Ui.beginDrag(onMove, onEnd, parent)
 	local catcher = new("TextButton", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
 		Text = "",
 		ZIndex = 100,
-		Parent = Ui.overlay,
+		Parent = parent or Ui.overlay,
 	})
 	local done = false
 	local function finish()
